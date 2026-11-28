@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { MOCK_SECTIONS, restoreMockCheckpoint, type MockSection } from "@/lib/mock-checkpoint";
 import { evaluateCalculator } from "@/lib/calculator";
 import QuestionPanel from "./exam/QuestionPanel";
 import type { MockAnswerState as AnswerState, MockQuestion, MockTestDetails } from "@/types/exam";
@@ -28,6 +30,8 @@ const SECTION_LABELS: Record<string, string> = {
 
 export default function TestSimulator({ testId }: TestSimulatorProps) {
   const router = useRouter();
+  const { data: session, status: authStatus } = useSession();
+  const storageKey = session?.user?.id ? `catprep:mock:${session.user.id}:${testId}` : null;
   const [questions, setQuestions] = useState<MockQuestion[]>([]);
   const [testDetails, setTestDetails] = useState<MockTestDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,11 +45,13 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const submittingRef = useRef(false);
   const submissionKeyRef = useRef<string | null>(null);
+  const expiryHandled = useRef<string | null>(null);
+  const restoredRef = useRef(false);
 
   // FULL Mock State
   const [isFullMock, setIsFullMock] = useState(false);
-  const FULL_SECTIONS = ["VARC", "LRDI", "QUANT"] as const;
-  type FullSection = typeof FULL_SECTIONS[number];
+  const FULL_SECTIONS = MOCK_SECTIONS;
+  type FullSection = MockSection;
   const [sectionIndex, setSectionIndex] = useState(0);
   const [currentSection, setCurrentSection] = useState<FullSection>("VARC");
   const [lockedSections, setLockedSections] = useState<Set<FullSection>>(new Set());
@@ -57,6 +63,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   const [showSectionWarning, setShowSectionWarning] = useState<FullSection | null>(null);
 
   useEffect(() => {
+    if (authStatus === "loading") return;
     const fetchTestData = async () => {
       try {
         const tRes = await fetch(`/api/tests/${testId}`);
@@ -87,6 +94,20 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
             };
           });
           setAnswers(initialAnswers);
+          if (storageKey && !restoredRef.current) {
+            restoredRef.current = true;
+            let saved = null;
+            try { saved = restoreMockCheckpoint(sessionStorage.getItem(storageKey), Object.keys(initialAnswers), testObj.duration * 60, testObj.category === "FULL"); } catch {}
+            if (saved) {
+              submissionKeyRef.current = saved.key;
+              setAnswers(saved.answers); setSecondsLeft(saved.secondsLeft); setSectionTimers(saved.sectionTimers);
+              setSectionIndex(saved.sectionIndex); setCurrentSection(FULL_SECTIONS[saved.sectionIndex]);
+              setLockedSections(new Set(FULL_SECTIONS.slice(0,saved.sectionIndex)));
+              const length=(qData.questions||[]).filter(q=>testObj.category!=="FULL"||q.subtopic?.topic?.category===FULL_SECTIONS[saved.sectionIndex]).length;
+              setCurrentIndex(Math.min(saved.currentIndex, Math.max(0,length-1)));
+              setShowSectionWarning(saved.warning); setStarted(true);
+            }
+          }
         }
       } catch (err) {
         console.error(err);
@@ -95,7 +116,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
       }
     };
     fetchTestData();
-  }, [testId]);
+  }, [testId, authStatus, storageKey, FULL_SECTIONS]);
 
   const activeQuestions = isFullMock
     ? questions.filter((q) => {
@@ -155,6 +176,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
 
       if (res.ok) {
         const result = await res.json();
+        try { if (storageKey) sessionStorage.removeItem(storageKey); } catch {}
         router.push(`/mock-tests/result/${result.attemptId}`);
       } else {
         alert("Failed to submit test. Please try again.");
@@ -167,35 +189,36 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [answers, questions, router, secondsLeft, testDetails, testId]);
+  }, [answers, questions, router, secondsLeft, testDetails, testId, isFullMock, sectionTimers, storageKey, FULL_SECTIONS]);
 
   useEffect(() => {
-    if (!started || questions.length === 0) return;
-    timerRef.current = setInterval(() => {
-      if (isFullMock) {
-        setSectionTimers((prev) => {
-          const sec = currentSection;
-          if (prev[sec] <= 1) {
-            handleSectionTimeUp();
-            return { ...prev, [sec]: 0 };
-          }
-          return { ...prev, [sec]: prev[sec] - 1 };
-        });
-      } else {
-        setSecondsLeft((prev) => {
-          if (prev <= 1) {
-            clearInterval(timerRef.current!);
-            handleSubmit();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }
-    }, 1000);
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [started, questions.length, isFullMock, currentSection, handleSubmit, handleSectionTimeUp]);
+    if (!started || !storageKey || !submissionKeyRef.current || submitting) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({key:submissionKeyRef.current,savedAt:Date.now(),secondsLeft,sectionTimers,sectionIndex,currentIndex,answers,warning:showSectionWarning}));
+    } catch { /* Local recovery unavailable; keep the current attempt usable. */ }
+  }, [started,storageKey,secondsLeft,sectionTimers,sectionIndex,currentIndex,answers,showSectionWarning,submitting]);
+
+  useEffect(() => {
+    if (!started || submitting || showSectionWarning || questions.length === 0) return;
+    let lastTick=performance.now();
+    timerRef.current=setInterval(()=>{
+      const now=performance.now(), elapsed=Math.floor((now-lastTick)/1000);
+      if(elapsed<1)return;
+      lastTick+=elapsed*1000;
+      if(isFullMock)setSectionTimers(prev=>({...prev,[currentSection]:Math.max(0,prev[currentSection]-elapsed)}));
+      else setSecondsLeft(prev=>Math.max(0,prev-elapsed));
+    },250);
+    return ()=>{if(timerRef.current)clearInterval(timerRef.current);};
+  },[started,submitting,showSectionWarning,questions.length,isFullMock,currentSection]);
+
+  useEffect(()=>{
+    if(!started||submitting||showSectionWarning||questions.length===0)return;
+    const key=isFullMock?currentSection:"single";
+    const remaining=isFullMock?sectionTimers[currentSection]:secondsLeft;
+    if(remaining>0||expiryHandled.current===key)return;
+    expiryHandled.current=key;
+    if(isFullMock)handleSectionTimeUp();else void handleSubmit();
+  },[started,submitting,showSectionWarning,questions.length,isFullMock,currentSection,sectionTimers,secondsLeft,handleSectionTimeUp,handleSubmit]);
 
   const handleVisitQuestion = (index: number) => {
     setCurrentIndex(index);
@@ -297,7 +320,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
           </div>
 
           <button
-            onClick={() => setStarted(true)}
+            onClick={() => { submissionKeyRef.current ??= crypto.randomUUID(); setStarted(true); }}
             className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
           >
             <Play className="h-4 w-4 fill-white" /> I am ready — Start Test

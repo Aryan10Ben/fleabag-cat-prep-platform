@@ -144,7 +144,11 @@ async function handlePOST(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
-    if (typeof generation === "string" && !(await prisma.examSession.findFirst({where:{id:sessionId,userId,paperId,startedAt:new Date(generation),completed:false},select:{id:true}}))) return NextResponse.json({error:"Session changed or completed"},{status:409});
+    if (typeof generation === "string" && !(await prisma.examSession.findFirst({where:{id:sessionId,userId,paperId,startedAt:new Date(generation),completed:false},select:{id:true}}))) {
+      const existing=retryId?await prisma.attempt.findFirst({where:{id:retryId,userId,catPyqPaperId:paperId},select:{id:true}}):null;
+      if(existing)return NextResponse.json({success:true,attemptId:existing.id});
+      return NextResponse.json({error:"Session changed or completed"},{status:409});
+    }
 
     const allQuestions = paper.sections.flatMap((sec) =>
       sec.questions.map((pq) => ({

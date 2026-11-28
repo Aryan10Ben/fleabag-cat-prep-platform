@@ -1,0 +1,5 @@
+# Mock recovery and history protection
+
+Ordinary mock attempts now persist a tab-local checkpoint with stable retry key, answers, review flags, timer and navigation position. It is scoped by authenticated user and test ID and validated against current question IDs before restoring. The timer uses elapsed monotonic time, with elapsed wall time deducted on refresh; expiry is processed outside React state updaters. Current server data is still required to load the exam; full offline-first, server deadline enforcement, cross-device resume and real multi-tab resolution are not provided. Successful submission clears the tab checkpoint. PYQ generation conflict rechecks the saved attempt to handle a commit occurring between retry lookup and session lookup.
+
+Admin edit/delete refuses questions already linked to an exam or historical attempt; safe edits atomically replace options with a validated payload. A versioned replacement workflow for linked questions remains necessary. No production data edited, no schema changes. Rollback: revert batch and keep historical protections until alternative reviewed.
