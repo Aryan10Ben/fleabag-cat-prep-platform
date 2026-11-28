@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { parsePyqSubmission } from "@/lib/exam-validation";
 import { resolveUserId } from "@/lib/pyq/auth";
 import { evaluateAnswer, scoreSection, estimatePercentile } from "@/lib/pyq/scoring";
 import type { CatSection } from "@/lib/pyq/constants";
@@ -95,22 +96,9 @@ export async function POST(
     }
 
     const { paperId } = await params;
-    const body = await req.json();
-    const { answers, questionTimes, timeSpent, sessionId } = body as {
-      answers: Record<
-        string,
-        {
-          selectedOptionId: string | null;
-          titaAnswer: string;
-          isMarkedReview: boolean;
-          visited: boolean;
-          section: CatSection;
-        }
-      >;
-      questionTimes: Record<string, number>;
-      timeSpent: number;
-      sessionId?: string;
-    };
+    const parsed = parsePyqSubmission(await req.json().catch(() => null));
+    if (!parsed) return NextResponse.json({ error: "Invalid submission format" }, { status: 400 });
+    const { answers, questionTimes, timeSpent, sessionId } = parsed;
 
     const paper = await prisma.catPyqPaper.findUnique({
       where: { id: paperId },
@@ -233,7 +221,7 @@ export async function POST(
 
     if (sessionId) {
       await prisma.examSession.updateMany({
-        where: { id: sessionId, userId },
+        where: { id: sessionId, userId, paperId },
         data: { completed: true },
       });
     }
