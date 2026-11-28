@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
+import { attemptIdForSubmission, isSubmissionKey } from "@/lib/submission-key";
 import { parseMockSubmission } from "@/lib/exam-validation";
 
 type AttemptAnswerCreate = {
@@ -43,6 +44,15 @@ export async function POST(
     const parsed = parseMockSubmission(await req.json().catch(() => null));
     if (!parsed) return NextResponse.json({ error: "Invalid submission format" }, { status: 400 });
     const { answers, timeSpent } = parsed;
+    const key = req.headers.get("Idempotency-Key");
+    if (key !== null && !isSubmissionKey(key)) {
+      return NextResponse.json({ error: "Invalid submission key" }, { status: 400 });
+    }
+    const retryId = key ? attemptIdForSubmission(userId, "mock", testId, key) : undefined;
+    if (retryId) {
+      const existing = await prisma.attempt.findFirst({ where: { id: retryId, userId, testId: testId }, select: { id: true } });
+      if (existing) return NextResponse.json({ success: true, attemptId: existing.id });
+    }
 
     // Fetch test details
     const test = await prisma.test.findUnique({
@@ -153,6 +163,7 @@ export async function POST(
     const attempt = await prisma.$transaction(async (tx) => {
       const attempt = await tx.attempt.create({
         data: {
+          ...(retryId ? { id: retryId } : {}),
           userId,
           testId,
           score,
@@ -271,6 +282,14 @@ export async function POST(
         }
       }
       return attempt;
+    }).catch(async (error: unknown) => {
+      // A simultaneous request with the same key may have committed first.
+      // Only return an existing attempt owned by this authenticated user.
+      if (retryId) {
+        const existing = await prisma.attempt.findFirst({ where: { id: retryId, userId, testId: testId }, select: { id: true } });
+        if (existing) return existing;
+      }
+      throw error;
     });
 
     return NextResponse.json({ success: true, attemptId: attempt.id });
