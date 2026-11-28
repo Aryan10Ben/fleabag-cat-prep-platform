@@ -5,36 +5,16 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Calculator, Clock, ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import MathRenderer from "./MathRenderer";
+import QuestionBody from "./QuestionBody";
+import type { AnswerState, Question, Paper } from "./exam-types";
 import { CAT_SECTIONS, SECTION_META, type CatSection } from "@/lib/pyq/constants";
-
-type AnswerState = {
-  selectedOptionId: string | null;
-  titaAnswer: string;
-  isMarkedReview: boolean;
-  visited: boolean;
-  section: CatSection;
-};
-
-type Question = {
-  id: string;
-  content: string;
-  type: string;
-  difficulty: string;
-  section: CatSection;
-  order: number;
-  options: { id: string; content: string; isCorrect: boolean }[];
-  rcPassage?: { title: string; content: string } | null;
-  lrdiSet?: { title: string; description: string } | null;
-  tableJson?: string | null;
-  imageUrl?: string | null;
-};
 
 export default function CatPyqExam({ paperId }: { paperId: string }) {
   const router = useRouter();
   const { data: session } = useSession();
   const candidateName = session?.user?.name || "CAT Aspirant";
 
-  const [paper, setPaper] = useState<any>(null);
+  const [paper, setPaper] = useState<Paper | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [started, setStarted] = useState(false);
@@ -59,7 +39,7 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
   const persistRef = useRef<NodeJS.Timeout | null>(null);
 
   const sectionQuestions: Question[] =
-    paper?.sections?.find((s: any) => s.section === currentSection)?.questions?.map((q: any) => ({
+    paper?.sections?.find((s) => s.section === currentSection)?.questions?.map((q) => ({
       ...q,
       section: currentSection,
     })) ?? [];
@@ -92,11 +72,11 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         }),
       ]);
       if (paperRes.ok) {
-        const data = await paperRes.json();
+        const data: { paper: Paper } = await paperRes.json();
         setPaper(data.paper);
         const initAnswers: Record<string, AnswerState> = {};
-        data.paper.sections.forEach((sec: any) => {
-          sec.questions.forEach((q: any) => {
+        data.paper.sections.forEach((sec) => {
+          sec.questions.forEach((q) => {
             initAnswers[q.id] = {
               selectedOptionId: null,
               titaAnswer: "",
@@ -183,7 +163,7 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
     setCurrentSection(next);
     setCurrentIndex(0);
     setShowSectionWarning(null);
-    const firstQ = paper.sections.find((s: any) => s.section === next)?.questions?.[0];
+    const firstQ = paper?.sections.find((s) => s.section === next)?.questions?.[0];
     if (firstQ) {
       setAnswers((prev) => ({
         ...prev,
@@ -507,88 +487,6 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function QuestionBody({
-  currentQ,
-  qState,
-  setAnswers,
-  currentIndex,
-  onNext,
-  large,
-}: {
-  currentQ: Question;
-  qState: AnswerState | null;
-  setAnswers: React.Dispatch<React.SetStateAction<Record<string, AnswerState>>>;
-  currentIndex: number;
-  onNext: () => void;
-  large?: boolean;
-}) {
-  if (!qState) return null;
-  return (
-    <div className={`flex flex-col justify-between h-full ${large ? "" : "bg-white rounded-lg border p-4"}`}>
-      <div className="space-y-3">
-        <span className="text-xs tracking-wide font-bold text-slate-400">Q{currentIndex + 1} · {currentQ.difficulty} · {currentQ.type}</span>
-        <MathRenderer content={currentQ.content} className={large ? "text-base" : "text-sm"} />
-        {currentQ.imageUrl && <img src={currentQ.imageUrl} alt="Question" className="max-w-full rounded border" />}
-        <div className="space-y-2 pt-2">
-          {currentQ.type === "MCQ" ? (
-            currentQ.options.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() =>
-                  setAnswers((prev) => ({
-                    ...prev,
-                    [currentQ.id]: { ...prev[currentQ.id], selectedOptionId: opt.id, isMarkedReview: false },
-                  }))
-                }
-                className={`w-full p-3 rounded-lg border text-left text-sm ${
-                  qState.selectedOptionId === opt.id ? "border-indigo-600 bg-indigo-50 font-semibold" : "border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                {opt.content}
-              </button>
-            ))
-          ) : (
-            <input
-              type="text"
-              value={qState.titaAnswer}
-              onChange={(e) =>
-                setAnswers((prev) => ({
-                  ...prev,
-                  [currentQ.id]: { ...prev[currentQ.id], titaAnswer: e.target.value },
-                }))
-              }
-              placeholder="Type In The Answer (TITA)"
-              className="w-full max-w-xs px-3 py-2 border rounded-lg text-sm"
-            />
-          )}
-        </div>
-      </div>
-      <div className="flex justify-between pt-4 border-t mt-4 gap-2">
-        <button
-          onClick={() =>
-            setAnswers((prev) => ({
-              ...prev,
-              [currentQ.id]: { ...prev[currentQ.id], selectedOptionId: null, titaAnswer: "", isMarkedReview: false },
-            }))
-          }
-          className="px-3 py-1.5 border text-xs font-bold rounded-lg"
-        >
-          Clear
-        </button>
-        <button
-          onClick={() => {
-            setAnswers((prev) => ({ ...prev, [currentQ.id]: { ...prev[currentQ.id], isMarkedReview: true } }));
-            onNext();
-          }}
-          className="px-3 py-1.5 bg-amber-600 text-white text-xs font-bold rounded-lg"
-        >
-          Mark & Next
-        </button>
-      </div>
     </div>
   );
 }
