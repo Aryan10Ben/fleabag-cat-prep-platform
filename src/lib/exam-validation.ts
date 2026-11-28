@@ -61,7 +61,7 @@ export function parsePyqSubmission(value: unknown): PyqSubmission | null {
 export function parsePyqSessionPatch(value: unknown) {
   if (!record(value)) return null;
   const sections = ["VARC", "DILR", "QA"] as const;
-  if (typeof value.sectionIndex !== "number" || !Number.isInteger(value.sectionIndex) || sections[value.sectionIndex] !== value.currentSection) return null;
+  if (typeof value.sectionIndex !== "number" || !Number.isInteger(value.sectionIndex) || value.sectionIndex < 0 || value.sectionIndex >= sections.length || sections[value.sectionIndex] !== value.currentSection) return null;
   if (!record(value.sectionTimers)) return null;
   const timers = {} as Record<CatSection, number>;
   for (const section of sections) {
