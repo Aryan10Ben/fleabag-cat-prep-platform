@@ -200,7 +200,7 @@ test("session revision, concurrent generation submission and lost-response recov
     expect((await retake.json()).session.startedAt).not.toBe(session.startedAt);
     expect(await prisma.attempt.count({where:{userId}})).toBe(1);
   }finally{
-    try{if(userId){await prisma.attempt.deleteMany({where:{userId}});await prisma.user.delete({where:{id:userId}});}
+    try{if(userId){await prisma.attempt.deleteMany({where:{userId}});await prisma.achievement.deleteMany({where:{userId}});await prisma.dailyGoalProgress.deleteMany({where:{userId}});await prisma.userProgress.deleteMany({where:{userId}});await prisma.bookmark.deleteMany({where:{userId}});await prisma.user.delete({where:{id:userId}});}
       await prisma.catPyqPaper.deleteMany({where:{id:paperId}});await prisma.question.deleteMany({where:{id:questionId}});
     }finally{await context?.dispose();await prisma.$disconnect();}
   }
