@@ -18,14 +18,15 @@ flowchart TB
   end
 
   subgraph data [Database]
-    DB[(SQLite / PostgreSQL)]
+    DB[(PostgreSQL)]
   end
 
   Pages --> API
   Pages --> Session
   Session --> Auth
   API --> Auth
-  API --> Prisma
+  API --> Domain[Validated scoring and domain helpers]
+  Domain --> Prisma
   Prisma --> DB
 ```
 
@@ -175,7 +176,7 @@ REST-style route handlers under `src/app/api/`:
 - `GET /api/topics` — Topic tree with progress
 - `GET /api/questions?subtopicId=` — Practice questions
 - `POST /api/tests/[testId]/submit` — Submit mock attempt
-- `GET/POST /api/pyq/session` — PYQ exam persistence
+- `POST /api/pyq/session; PATCH /api/pyq/session/[sessionId]` — PYQ exam persistence
 - `GET /api/user/analytics` — Performance data
 
 All routes return JSON. Errors use appropriate HTTP status codes.
@@ -195,7 +196,11 @@ All routes return JSON. Errors use appropriate HTTP status codes.
 ## Future Architecture Considerations
 
 - Extract exam engine into a shared hook/module
-- Add Redis for session/rate limiting at scale
+- Optional shared Redis rate limiter exists in the review branch; provisioning and remote integration remain pending
 - Introduce proper migration files instead of `db push`
-- Role-based middleware for admin API routes
+- Admin proxy and route-level current-role checks are present in the review branch
 - OAuth providers (Google) for easier onboarding
+
+## Review branch and release boundary
+
+See [Database design](Database-Design.md), [API reference](API-Reference.md), [dependency audit](audit/DEPENDENCY-AUDIT.md), and [rollback guide](Rollback-Guide.md). CI uses isolated PostgreSQL fixtures. Optional Redis is not deployed. Do not equate reviewed branches with the production release.

@@ -1,0 +1,5 @@
+# Repository audit — reviewed scope
+
+Baseline integrated PR #5: 3afb785fb0047ae7459e60d8a05fdd88b75b113d. CI passed. PRs #6–9 added exam submission, autosave, API and dependency improvements with completed CI runs. PRs #10–11 add question safety and optional shared limiter; verify current head. Inventory includes 27 API route files, Prisma schema/seed scripts, React components, Vercel deployment and Actions workflow. Not every source file received a line-by-line review.
+
+P0: answer ownership, scoring and mass assignment, dependency security and raw HTML rendering; targeted fixes in review chain. P1: session timing, partial writes, duplicate submissions, upload validity, rate limits; partial fixes and remaining tests. P2: unused exports/types, dashboard/admin refactoring, measured query and frontend improvements; pending. P3: optional infrastructure or UX changes require approval. Knip findings are candidates. Never delete framework files solely from scanner output. See IMPLEMENTATION-TRACKER.md for remaining work.
