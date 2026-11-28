@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Calculator, Clock, ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
-import MathRenderer from "./MathRenderer";
 import QuestionBody from "./QuestionBody";
 import type { AnswerState, Question, Paper } from "./exam-types";
 import { CAT_SECTIONS, SECTION_META, type CatSection } from "@/lib/pyq/constants";
