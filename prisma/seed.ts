@@ -1,3 +1,4 @@
+import { assertLocalSeedDatabase } from "./seed-safety";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
@@ -314,6 +315,7 @@ const lrdiFormulaSheets: Record<string, string> = {
 
 // Seeding Main Function
 async function main() {
+  assertLocalSeedDatabase(process.env);
   console.log("Starting DB seeding...");
 
   // 1. Clean Database

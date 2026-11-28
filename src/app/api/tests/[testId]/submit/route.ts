@@ -1,3 +1,4 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
@@ -22,6 +23,13 @@ function getLocalDateString() {
 }
 
 export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ testId: string }> }
+) {
+  return observeApi("/api/tests/[testId]/submit", "POST", () => handlePOST(req, context));
+}
+
+async function handlePOST(
   req: NextRequest,
   { params }: { params: Promise<{ testId: string }> }
 ) {
@@ -289,7 +297,7 @@ export async function POST(
 
     return NextResponse.json({ success: true, attemptId: attempt.id });
   } catch (error: unknown) {
-    console.error("Submit test error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }

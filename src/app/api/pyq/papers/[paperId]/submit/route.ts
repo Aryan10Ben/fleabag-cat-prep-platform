@@ -1,3 +1,4 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { attemptIdForSubmission, isSubmissionKey } from "@/lib/submission-key";
@@ -83,6 +84,13 @@ async function updateUserAnalytics(
 }
 
 export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ paperId: string }> }
+) {
+  return observeApi("/api/pyq/papers/[paperId]/submit", "POST", () => handlePOST(req, context));
+}
+
+async function handlePOST(
   req: NextRequest,
   { params }: { params: Promise<{ paperId: string }> }
 ) {
@@ -288,7 +296,7 @@ export async function POST(
     return NextResponse.json({ success: true, attemptId: attempt.id });
   } catch (error: unknown) {
     if (error instanceof Error && error.message === "SESSION_CONFLICT") return NextResponse.json({error:"Session changed or completed"},{status:409});
-    console.error("PYQ submit error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }

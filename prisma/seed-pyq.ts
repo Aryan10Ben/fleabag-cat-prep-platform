@@ -1,3 +1,4 @@
+import { assertLocalSeedDatabase } from "./seed-safety";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { SECTION_META } from "../src/lib/pyq/constants";
 import { readingPassage, readingFixture, reasoningSet, reasoningFixture, verbalFixture } from "./reasoning-fixtures";
@@ -102,6 +103,7 @@ function qaQuestion(year: number, slot: number, order: number): SeedQuestionData
 }
 
 export async function seedPyqPapers(prisma: PrismaClient) {
+  assertLocalSeedDatabase(process.env);
   console.log("Seeding CAT PYQ papers (2020–2025, 3 slots each)...");
 
   await prisma.examSession.deleteMany({});

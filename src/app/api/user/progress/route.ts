@@ -1,3 +1,4 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
 import { getErrorMessage } from "@/lib/errors";
@@ -13,6 +14,10 @@ function getLocalDateString() {
 }
 
 export async function GET(req: NextRequest) {
+  return observeApi("/api/user/progress", "GET", () => handleGET(req));
+}
+
+async function handleGET(req: NextRequest) {
   try {
     const auth = await requireAuth();
     if (!auth.ok) return auth.response;
@@ -350,12 +355,16 @@ export async function GET(req: NextRequest) {
       subtopicStats,
     });
   } catch (error: unknown) {
-    console.error("GET user progress error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
+  return observeApi("/api/user/progress", "POST", () => handlePOST(req));
+}
+
+async function handlePOST(req: NextRequest) {
   try {
     const auth = await requireAuth();
     if (!auth.ok) return auth.response;
@@ -448,7 +457,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, progress });
   } catch (error: unknown) {
-    console.error("POST user progress error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }

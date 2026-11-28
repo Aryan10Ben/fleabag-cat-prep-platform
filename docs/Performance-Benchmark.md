@@ -5,3 +5,7 @@ Compare PR #13 head d4caed7cb2df3a31e3003d72e8fb2766d1d4c0a5 with the dashboard 
 The dashboard changes aggregate question totals in PostgreSQL by subtopic and reuse the already-loaded answer history instead of issuing a second answer query; exact category progress is tested against separate counts and duplicate/missing question IDs. The loader, card markup and UI timing are preserved. No database index changes. A measured query plan and high-volume production-like dataset remain pending.
 
 Results are available in the workflow run summary and downloadable artifact (raw JSON, representative screenshots, SUMMARY.md). Do not invent benchmarks or claim improvement until the actual report is reviewed. Rollback: revert the dashboard changes or leave review PR unmerged. Test database is disposable only. 
+
+## Executed comparison — CI run 46181927033
+
+[Raw reports and artifacts](https://github.com/Aryan10Ben/fleabag-cat-prep-platform/actions/runs/46181927033). Dashboard progress API median desktop 187 → 78 ms, mobile 165 → 64 ms. Dashboard ready desktop 1,983 → 1,927 ms; mobile 1,939 → 2,012 ms. Mobile performance page ready 286 → 157 ms. Lighthouse desktop landing/login 100/100 both versions; mobile landing 91 → 91, mobile login 97 → 94. Candidate mobile login LCP 3,072 ms versus 2,501 ms. Cache warmth and runner ordering limit attribution; no production measurement or uniform speedup claim.

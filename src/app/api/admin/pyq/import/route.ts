@@ -1,3 +1,4 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireAdmin } from "@/lib/auth-utils";
@@ -38,7 +39,11 @@ async function importPaper(tx:Prisma.TransactionClient, body:PaperImport){
   }
   return {success:true,paperId,imported:questionCount};
 }
-export async function POST(req:NextRequest){
+export async function POST(req:NextRequest) {
+  return observeApi("/api/admin/pyq/import", "POST", () => handlePOST(req));
+}
+
+async function handlePOST(req:NextRequest) {
   const auth=await requireAdmin();if(!auth.ok)return auth.response;
   try{
     const raw=await req.text();

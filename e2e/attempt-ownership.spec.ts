@@ -175,3 +175,54 @@ test("progress counts distinct correct questions and excludes missing question I
     } finally { await context?.dispose(); await prisma.$disconnect(); }
   }
 });
+
+test("session revision, concurrent generation submission and lost-response recovery", async ({playwright})=>{
+  test.skip(!isolated,"Requires disposable localhost database");
+  const prisma=new PrismaClient(),unique=randomUUID(),email=`session-${unique}@example.test`,password=randomUUID();
+  const paperId=`session-paper-${unique}`,questionId=`session-question-${unique}`,optionId=`session-option-${unique}`;
+  let userId:string|undefined,context:APIRequestContext|undefined;
+  try{
+    const owner=await prisma.user.create({data:{email,password:await bcrypt.hash(password,10)}});userId=owner.id;
+    await prisma.question.create({data:{id:questionId,content:"2+2?",type:"MCQ",difficulty:"EASY",solution:"4",options:{create:{id:optionId,content:"4",isCorrect:true}}}});
+    await prisma.catPyqPaper.create({data:{id:paperId,year:9997,slot:1,title:"Session fixture",sections:{create:{section:"VARC",duration:40,orderIndex:0,questions:{create:{questionId,order:1}}}}}});
+    context=await signIn(playwright.request,email,password);
+    const opened=await context.post("/api/pyq/session",{data:{paperId}});expect(opened.status()).toBe(200);
+    const {session}=await opened.json();
+    const checkpoint={version:session.updatedAt,currentSection:"VARC",sectionIndex:0,sectionTimers:{VARC:2390,DILR:2400,QA:2400},answers:{[questionId]:{section:"VARC",selectedOptionId:optionId,visited:true}},questionTimes:{[questionId]:10}};
+    const saved=await context.patch(`/api/pyq/session/${session.id}`,{data:checkpoint});expect(saved.status()).toBe(200);
+    expect((await context.patch(`/api/pyq/session/${session.id}`,{data:checkpoint})).status()).toBe(409);
+    const payload={answers:checkpoint.answers,questionTimes:checkpoint.questionTimes,timeSpent:10,sessionId:session.id,sessionStartedAt:session.startedAt};
+    const responses=await Promise.all([context.post(`/api/pyq/papers/${paperId}/submit`,{data:payload}),context.post(`/api/pyq/papers/${paperId}/submit`,{data:payload})]);
+    for(const response of responses)expect(response.status()).toBe(200);
+    const first=await responses[0].json();expect((await responses[1].json()).attemptId).toBe(first.attemptId);
+    const recovered=await context.post("/api/pyq/session",{data:{paperId,resumeStartedAt:session.startedAt}});expect(recovered.status()).toBe(200);expect((await recovered.json()).attemptId).toBe(first.attemptId);
+    const retake=await context.post("/api/pyq/session",{data:{paperId}});expect(retake.status()).toBe(200);
+    expect((await retake.json()).session.startedAt).not.toBe(session.startedAt);
+    expect(await prisma.attempt.count({where:{userId}})).toBe(1);
+  }finally{
+    try{if(userId){await prisma.attempt.deleteMany({where:{userId}});await prisma.user.delete({where:{id:userId}});}
+      await prisma.catPyqPaper.deleteMany({where:{id:paperId}});await prisma.question.deleteMany({where:{id:questionId}});
+    }finally{await context?.dispose();await prisma.$disconnect();}
+  }
+});
+test("admin import preview does not write, conflicting imports preserve existing questions",async({playwright})=>{
+  test.skip(!isolated,"Requires disposable localhost database");
+  const prisma=new PrismaClient(),unique=randomUUID(),email=`admin-${unique}@example.test`,password=randomUUID();
+  const paperId="pyq-2030-slot3",questionId="import-q-2030-s3-QA-1";
+  let userId:string|undefined,context:APIRequestContext|undefined;
+  try{
+    const user=await prisma.user.create({data:{email,password:await bcrypt.hash(password,10),role:"ADMIN"}});userId=user.id;
+    context=await signIn(playwright.request,email,password);
+    const body={year:2030,slot:3,title:"Original test fixture",sections:[{section:"QA",questions:[{order:1,content:"2+2?",solution:"4",type:"MCQ",difficulty:"EASY",options:[{content:"4",isCorrect:true},{content:"5",isCorrect:false}]}]}]};
+    const preview=await context.post("/api/admin/pyq/import",{data:{...body,preview:true}});expect(preview.status()).toBe(200);
+    expect(await prisma.catPyqPaper.findUnique({where:{id:paperId}})).toBeNull();
+    expect((await context.post("/api/admin/pyq/import",{data:body})).status()).toBe(200);
+    expect((await context.post("/api/admin/pyq/import",{data:body})).status()).toBe(409);
+    expect((await prisma.question.findUnique({where:{id:questionId}}))?.content).toBe("2+2?");
+    await prisma.user.update({where:{id:userId},data:{role:"USER"}});
+    expect((await context.post("/api/admin/pyq/import",{data:{...body,preview:true}})).status()).toBe(403);
+  }finally{
+    try{await prisma.catPyqPaper.deleteMany({where:{id:paperId}});await prisma.question.deleteMany({where:{id:questionId}});if(userId)await prisma.user.delete({where:{id:userId}});}
+    finally{await context?.dispose();await prisma.$disconnect();}
+  }
+});

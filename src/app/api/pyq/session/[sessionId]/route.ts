@@ -1,9 +1,17 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parsePyqSessionPatch } from "@/lib/exam-validation";
 import { resolveUserId } from "@/lib/pyq/auth";
 
 export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ sessionId: string }> }
+) {
+  return observeApi("/api/pyq/session/[sessionId]", "PATCH", () => handlePATCH(req, context));
+}
+
+async function handlePATCH(
   req: NextRequest,
   { params }: { params: Promise<{ sessionId: string }> }
 ) {
@@ -42,7 +50,7 @@ export async function PATCH(
     const fresh = await prisma.examSession.findFirst({ where: { id: sessionId, userId } });
     return NextResponse.json({ session: fresh });
   } catch (error: unknown) {
-    console.error("Update exam session error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }
