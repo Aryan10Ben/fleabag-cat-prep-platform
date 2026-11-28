@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/catprep-v2-exam-reliability]
   pull_request:
     branches: [main, refactor/integrated-quality-review]
 
