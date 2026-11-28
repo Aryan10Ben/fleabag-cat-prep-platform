@@ -27,6 +27,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
+      DIRECT_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
       NEXTAUTH_SECRET: ci-test-secret-key-for-build-only
       NEXTAUTH_URL: http://localhost:3000
       SEED_DEMO_USERS: "false"
@@ -43,4 +44,18 @@ jobs:
 
       - run: npx prisma db push
       - run: npm run lint
+      - run: npm run test:unit
       - run: npm run build
+      - name: Verify attempt ownership against isolated database
+        env:
+          CATPREP_ISOLATED_TEST_DB: "true"
+        run: |
+          npm run start > /tmp/catprep-test-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null || { cat /tmp/catprep-test-server.log; exit 1; }
+          npm run test:e2e -- e2e/attempt-ownership.spec.ts
