@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { parsePyqSessionPatch } from "@/lib/exam-validation";
 import { resolveUserId } from "@/lib/pyq/auth";
 
 export async function PATCH(
@@ -11,15 +12,16 @@ export async function PATCH(
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { sessionId } = await params;
-    const body = await req.json();
+    const body = parsePyqSessionPatch(await req.json().catch(() => null));
+    if (!body) return NextResponse.json({ error: "Invalid session checkpoint" }, { status: 400 });
 
     const session = await prisma.examSession.findFirst({
       where: { id: sessionId, userId },
     });
     if (!session) return NextResponse.json({ error: "Session not found" }, { status: 404 });
 
-    const updated = await prisma.examSession.update({
-      where: { id: sessionId },
+    const updated = await prisma.examSession.updateMany({
+      where: { id: sessionId, userId, completed: false, updatedAt: session.updatedAt },
       data: {
         currentSection: body.currentSection ?? session.currentSection,
         sectionIndex: body.sectionIndex ?? session.sectionIndex,
@@ -33,7 +35,9 @@ export async function PATCH(
       },
     });
 
-    return NextResponse.json({ session: updated });
+    if (!updated.count) return NextResponse.json({ error: "Session changed or completed" }, { status: 409 });
+    const fresh = await prisma.examSession.findFirst({ where: { id: sessionId, userId } });
+    return NextResponse.json({ session: fresh });
   } catch (error: unknown) {
     console.error("Update exam session error:", error);
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
