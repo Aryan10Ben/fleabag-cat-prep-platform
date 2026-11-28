@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { evaluateCalculator } from "@/lib/calculator";
 import QuestionPanel from "./exam/QuestionPanel";
 import type { MockAnswerState as AnswerState, MockQuestion, MockTestDetails } from "@/types/exam";
 import {
@@ -213,8 +214,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
     if (char === "C") setCalcInput("");
     else if (char === "=") {
       try {
-        const cleanExp = calcInput.replace(/[^0-9+\-*/.]/g, "");
-        const result = Function(`"use strict"; return (${cleanExp})`)();
+        const result = evaluateCalculator(calcInput);
         setCalcInput(String(result));
       } catch {
         setCalcInput("Error");
