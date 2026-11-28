@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { toExamQuestion } from "@/lib/exam-question";
 
 export async function GET(
   _req: NextRequest,
@@ -43,7 +44,7 @@ export async function GET(
       questions: sec.questions.map((pq) => ({
         order: pq.order,
         setGroupId: pq.setGroupId,
-        ...pq.question,
+        ...toExamQuestion(pq.question),
       })),
     }));
 
