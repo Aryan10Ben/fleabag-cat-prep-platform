@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
-import { getErrorMessage } from "@/lib/errors";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
-import type { SubmitAnswerInput } from "@/types/api";
+import { parseMockSubmission } from "@/lib/exam-validation";
 
 type AttemptAnswerCreate = {
   questionId: string;
@@ -41,15 +40,9 @@ export async function POST(
     }
 
     const userId = auth.userId;
-    const body = await req.json();
-    const { answers, timeSpent } = body as {
-      answers: SubmitAnswerInput[];
-      timeSpent: number;
-    };
-
-    if (!answers || !Array.isArray(answers)) {
-      return NextResponse.json({ error: "Invalid answers format" }, { status: 400 });
-    }
+    const parsed = parseMockSubmission(await req.json().catch(() => null));
+    if (!parsed) return NextResponse.json({ error: "Invalid submission format" }, { status: 400 });
+    const { answers, timeSpent } = parsed;
 
     // Fetch test details
     const test = await prisma.test.findUnique({
