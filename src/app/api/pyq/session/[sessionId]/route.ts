@@ -12,13 +12,16 @@ export async function PATCH(
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { sessionId } = await params;
-    const body = parsePyqSessionPatch(await req.json().catch(() => null));
+    const raw: unknown = await req.json().catch(() => null);
+    const body = parsePyqSessionPatch(raw);
     if (!body) return NextResponse.json({ error: "Invalid session checkpoint" }, { status: 400 });
 
     const session = await prisma.examSession.findFirst({
       where: { id: sessionId, userId },
     });
     if (!session) return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    const expected = raw && typeof raw === "object" && "version" in raw ? raw.version : undefined;
+    if (expected !== undefined && expected !== session.updatedAt.toISOString()) return NextResponse.json({ error: "Session checkpoint conflict" }, { status: 409 });
 
     const updated = await prisma.examSession.updateMany({
       where: { id: sessionId, userId, completed: false, updatedAt: session.updatedAt },

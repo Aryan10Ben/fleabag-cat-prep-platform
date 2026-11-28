@@ -1,0 +1,5 @@
+# PYQ refresh recovery
+
+The tab stores a validated local answer checkpoint, active timer state and question index, scoped to the server session generation and authenticated user. It restores only when the server version matches; offline elapsed time is deducted after reconnect. PATCH carries the expected server revision and stops autosaving on conflict. A session generation derives a deterministic retry key; the transaction claims that generation before creating the attempt. A refresh after a lost submission response can recover its result if the tab retains its generation marker.
+
+No schema changes. No credentials are stored. This is not fully offline-first: initial page loading still needs the server, sessionStorage is tab-local, conflict resolution is manual, server deadlines remain non-authoritative and ordinary mocks do not have persistent server sessions. Old clients retain legacy behavior. Unit tests cover identity and restoration; end-to-end conflict/refresh coverage remains required. Rollback: revert branch; stale tab checkpoints are ignored when versions mismatch.

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { evaluateCalculator } from "@/lib/calculator";
+import { parseLocalCheckpoint, restoreLocalCheckpoint, sessionSubmissionKey } from "@/lib/pyq/checkpoint";
 import { useSession } from "next-auth/react";
 import { Calculator, Clock, ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import QuestionBody from "./QuestionBody";
@@ -37,6 +38,10 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const submissionKeyRef = useRef<string | null>(null);
+  const serverVersion = useRef<string | null>(null);
+  const generationRef = useRef<{id:string;userId:string;startedAt:string} | null>(null);
+  const checkpointConflict = useRef(false);
+  const storageKey = `catprep:pyq:${paperId}`;
   const submittingRef = useRef(false);
   const persistRef = useRef<NodeJS.Timeout | null>(null);
   const saveInFlight = useRef(false);
@@ -58,16 +63,22 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
   }, [currentSection, sectionIndex, sectionTimers, answers, questionTimes, sectionQuestions, currentIndex]);
 
   const persistSession = useCallback(async (keepalive = false) => {
-    if (!sessionId || saveInFlight.current || submittingRef.current) return;
+    if (!sessionId || saveInFlight.current || submittingRef.current || checkpointConflict.current) return;
     saveInFlight.current = true;
     try {
       const response = await fetch(`/api/pyq/session/${sessionId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(checkpointRef.current),
+        body: JSON.stringify({ ...checkpointRef.current, version: serverVersion.current ?? undefined }),
         keepalive,
       });
-      if (!response.ok) console.warn("Exam checkpoint not saved", response.status);
+      if (response.ok) {
+        const data = await response.json();
+        serverVersion.current = data.session.updatedAt;
+      } else if (response.status === 409) {
+        checkpointConflict.current = true;
+        console.warn("Session changed in another tab; checkpoint synchronization paused.");
+      } else console.warn("Exam checkpoint not saved", response.status);
     } catch {
       // The next scheduled checkpoint retries with the latest state.
       console.warn("Exam checkpoint request failed");
@@ -78,12 +89,14 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
 
   useEffect(() => {
     async function init() {
+      let local = null;
+      try { local = parseLocalCheckpoint(sessionStorage.getItem(storageKey)); } catch {}
       const [paperRes, sessionRes] = await Promise.all([
         fetch(`/api/pyq/papers/${paperId}`),
         fetch("/api/pyq/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ paperId }),
+          body: JSON.stringify({ paperId, resumeStartedAt: local?.startedAt }),
         }),
       ]);
       if (paperRes.ok) {
@@ -104,8 +117,17 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         setAnswers(initAnswers);
       }
       if (sessionRes.ok) {
-        const { session: sess } = await sessionRes.json();
+        const { session: sess, attemptId } = await sessionRes.json();
+        if (attemptId) {
+          try { sessionStorage.removeItem(storageKey); } catch {}
+          router.replace(`/pyq/${paperId}/analysis/${attemptId}`);
+          return;
+        }
         setSessionId(sess.id);
+        generationRef.current = {id:sess.id,userId:sess.userId,startedAt:sess.startedAt};
+        serverVersion.current = sess.updatedAt;
+        submissionKeyRef.current = sessionSubmissionKey(sess.id,sess.startedAt);
+        checkpointConflict.current = false;
         if (sess.answersJson && sess.answersJson !== "{}") {
           setAnswers(JSON.parse(sess.answersJson));
         }
@@ -118,6 +140,14 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         setCurrentSection(sess.currentSection as CatSection);
         setSectionIndex(sess.sectionIndex);
         setLockedSections(new Set(CAT_SECTIONS.slice(0, sess.sectionIndex)));
+        const restored = restoreLocalCheckpoint(local, sess);
+        if (restored) {
+          const c = restored.checkpoint;
+          setAnswers(c.answers); setSectionTimers(c.sectionTimers); setQuestionTimes(c.questionTimes);
+          setCurrentSection(c.currentSection); setSectionIndex(c.sectionIndex);
+          setLockedSections(new Set(CAT_SECTIONS.slice(0,c.sectionIndex)));
+          setCurrentIndex(restored.currentIndex); setStarted(restored.active);
+        }
       }
       setLoading(false);
     }
@@ -125,7 +155,19 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
       console.error("Unable to load exam", error);
       setLoading(false);
     });
-  }, [paperId]);
+  }, [paperId, router, storageKey]);
+
+  // Store only this tab's exam checkpoint, never session credentials.
+  useEffect(() => {
+    if (!started || !generationRef.current || !serverVersion.current || checkpointConflict.current) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        sessionId:generationRef.current.id,userId:generationRef.current.userId,
+        startedAt:generationRef.current.startedAt,version:serverVersion.current,
+        currentIndex,savedAt:Date.now(),active:!showSectionWarning,checkpoint:{currentSection,sectionIndex,sectionTimers,answers,questionTimes}
+      }));
+    } catch { /* storage unavailable: server checkpoint remains the fallback */ }
+  }, [started,storageKey,currentIndex,currentSection,sectionIndex,sectionTimers,answers,questionTimes,showSectionWarning]);
 
   useEffect(() => {
     if (!started || submitting || showSectionWarning) return;
@@ -203,10 +245,12 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
           questionTimes,
           timeSpent: totalTime,
           sessionId,
+          sessionStartedAt: generationRef.current?.startedAt,
         }),
       });
       if (res.ok) {
         const data = await res.json();
+        try { sessionStorage.removeItem(storageKey); } catch {}
         router.push(`/pyq/${paperId}/analysis/${data.attemptId}`);
       } else {
         alert("Submit failed");
@@ -306,7 +350,7 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
     );
   }
 
-  const currentQ = sectionQuestions[currentIndex];
+  const currentQ = sectionQuestions[Math.min(currentIndex, Math.max(0, sectionQuestions.length - 1))];
   const qState = currentQ ? answers[currentQ.id] : null;
   const hasSplit = currentQ?.rcPassage || currentQ?.lrdiSet;
   const tableData = currentQ?.tableJson ? JSON.parse(currentQ.tableJson) : null;

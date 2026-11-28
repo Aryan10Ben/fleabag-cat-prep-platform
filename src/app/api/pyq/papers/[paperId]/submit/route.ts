@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { attemptIdForSubmission, isSubmissionKey } from "@/lib/submission-key";
 import type { Prisma } from "@prisma/client";
 import { parsePyqSubmission } from "@/lib/exam-validation";
+import { sessionSubmissionKey } from "@/lib/pyq/checkpoint";
 import { resolveUserId } from "@/lib/pyq/auth";
 import { evaluateAnswer, scoreSection, estimatePercentile } from "@/lib/pyq/scoring";
 import type { CatSection } from "@/lib/pyq/constants";
@@ -99,10 +100,13 @@ export async function POST(
     }
 
     const { paperId } = await params;
-    const parsed = parsePyqSubmission(await req.json().catch(() => null));
+    const raw: unknown = await req.json().catch(() => null);
+    const parsed = parsePyqSubmission(raw);
     if (!parsed) return NextResponse.json({ error: "Invalid submission format" }, { status: 400 });
     const { answers, questionTimes, timeSpent, sessionId } = parsed;
-    const key = req.headers.get("Idempotency-Key");
+    const generation = raw && typeof raw === "object" && "sessionStartedAt" in raw ? raw.sessionStartedAt : undefined;
+    if (generation !== undefined && (!sessionId || typeof generation !== "string" || !Number.isFinite(Date.parse(generation)))) return NextResponse.json({ error: "Invalid session generation" }, { status: 400 });
+    const key = typeof generation === "string" && sessionId ? sessionSubmissionKey(sessionId, generation) : req.headers.get("Idempotency-Key");
     if (key !== null && !isSubmissionKey(key)) {
       return NextResponse.json({ error: "Invalid submission key" }, { status: 400 });
     }
@@ -131,6 +135,8 @@ export async function POST(
     if (sessionId && !(await prisma.examSession.findFirst({ where: { id: sessionId, userId, paperId }, select: { id: true } }))) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
+
+    if (typeof generation === "string" && !(await prisma.examSession.findFirst({where:{id:sessionId,userId,paperId,startedAt:new Date(generation),completed:false},select:{id:true}}))) return NextResponse.json({error:"Session changed or completed"},{status:409});
 
     const allQuestions = paper.sections.flatMap((sec) =>
       sec.questions.map((pq) => ({
@@ -208,6 +214,10 @@ export async function POST(
     const accuracy = attemptedTotal > 0 ? Math.round((totalCorrect / attemptedTotal) * 100) : 0;
 
     const attempt = await prisma.$transaction(async (tx) => {
+      if (typeof generation === "string" && sessionId) {
+        const claimed = await tx.examSession.updateMany({where:{id:sessionId,userId,paperId,startedAt:new Date(generation),completed:false},data:{completed:true}});
+        if (!claimed.count) throw new Error("SESSION_CONFLICT");
+      }
       const attempt = await tx.attempt.create({
         data: {
           ...(retryId ? { id: retryId } : {}),
@@ -237,7 +247,7 @@ export async function POST(
         },
       });
   
-      if (sessionId) {
+      if (sessionId && generation === undefined) {
         await tx.examSession.updateMany({
           where: { id: sessionId, userId, paperId },
           data: { completed: true },
@@ -277,6 +287,7 @@ export async function POST(
 
     return NextResponse.json({ success: true, attemptId: attempt.id });
   } catch (error: unknown) {
+    if (error instanceof Error && error.message === "SESSION_CONFLICT") return NextResponse.json({error:"Session changed or completed"},{status:409});
     console.error("PYQ submit error:", error);
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
