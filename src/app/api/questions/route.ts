@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getErrorMessage } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { toExamQuestion } from "@/lib/exam-question";
 
 export async function GET(req: NextRequest) {
   try {
@@ -30,7 +31,7 @@ export async function GET(req: NextRequest) {
         orderBy: { order: "asc" },
       });
 
-      const questions = testQuestions.map((tq) => tq.question);
+      const questions = testQuestions.map((tq) => toExamQuestion(tq.question));
       return NextResponse.json({ questions });
     }
 
