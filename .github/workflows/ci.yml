@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard]
+    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression]
   pull_request:
-    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality]
+    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard]
 
 jobs:
   lint-and-build:
@@ -68,6 +68,12 @@ jobs:
           done
           curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null || { cat /tmp/catprep-test-server.log; exit 1; }
           npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-regression-artifacts
+          path: test-results/
+          retention-days: 7
 
   dependency-audit:
     runs-on: ubuntu-24.04

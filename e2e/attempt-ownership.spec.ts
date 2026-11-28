@@ -137,3 +137,41 @@ test("exam submissions validate input and return the same attempt for repeated k
     }
   }
 });
+
+test("progress counts distinct correct questions and excludes missing question IDs", async ({ playwright }) => {
+  test.skip(!isolated, "Requires explicitly enabled disposable localhost test database");
+  const prisma = new PrismaClient();
+  const unique = randomUUID(), email = `progress-${unique}@example.test`, password = randomUUID();
+  let userId: string | undefined;
+  let context: APIRequestContext | undefined;
+  try {
+    const owner = await prisma.user.create({data:{email,password:await bcrypt.hash(password,10)}});
+    userId=owner.id;
+    const bank = await prisma.question.findMany({where:{subtopic:{topic:{category:"QUANT"}}},select:{id:true},take:80,orderBy:{id:"asc"}});
+    expect(bank.length).toBe(80);
+    const attempt = await prisma.attempt.create({data:{userId,score:240,percentile:50,accuracy:100,timeSpent:10,correctCount:80,incorrectCount:0,unattemptedCount:0}});
+    await prisma.attemptAnswer.createMany({data:[
+      ...bank.map(q=>({attemptId:attempt.id,questionId:q.id,isCorrect:true})),
+      ...bank.map(q=>({attemptId:attempt.id,questionId:q.id,isCorrect:true})),
+      {attemptId:attempt.id,questionId:`missing-${unique}`,isCorrect:true},
+    ]});
+    const totals = await Promise.all(["QUANT","VARC","LRDI"].map(category=>prisma.question.count({where:{subtopic:{topic:{category}}}})));
+    context=await signIn(playwright.request,email,password);
+    const response=await context.get("/api/user/progress");
+    expect(response.status()).toBe(200);
+    const body=await response.json();
+    expect(body.quantProgress).toBe(Math.round(80/totals[0]*100));
+    expect(body.varcProgress).toBe(0);
+    expect(body.lrdiProgress).toBe(0);
+    expect(body.overallProgress).toBe(Math.round(80/totals.reduce((sum,n)=>sum+n,0)*100));
+  } finally {
+    try {
+      if(userId){
+        await prisma.attempt.deleteMany({where:{userId}});
+        await prisma.userProgress.deleteMany({where:{userId}});
+        await prisma.dailyGoalProgress.deleteMany({where:{userId}});
+        await prisma.user.delete({where:{id:userId}});
+      }
+    } finally { await context?.dispose(); await prisma.$disconnect(); }
+  }
+});
