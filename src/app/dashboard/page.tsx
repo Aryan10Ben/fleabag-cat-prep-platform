@@ -13,9 +13,7 @@ import {
   Award,
   CheckCircle,
   AlertTriangle,
-  Clock,
   Sparkles,
-  ArrowUpRight,
   TrendingUp,
   BookOpen,
   Calendar,
@@ -41,7 +39,7 @@ export default function Dashboard() {
     return false;
   });
   const [data, setData] = useState<DashboardProgress | null>(null);
-  const [analytics, setAnalytics] = useState<any>(null);
+  const [analytics, setAnalytics] = useState<DashboardAnalytics | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const refreshData = useCallback(async () => {
@@ -429,7 +427,7 @@ export default function Dashboard() {
       <DailyGoalModal 
         isOpen={isModalOpen} 
         onClose={() => setIsModalOpen(false)} 
-        initialData={dailyGoalProgress}
+        initialData={dailyGoalProgress ?? undefined}
       />
       <div className="flex justify-center mt-8">
         <button
