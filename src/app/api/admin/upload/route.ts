@@ -16,36 +16,36 @@ export async function POST(req: NextRequest) {
       const questions = parseBulkQuestions(body.questions);
       if (!questions) return NextResponse.json({ error: "Invalid bulk questions" }, { status: 400 });
       const createdQuestions = await prisma.$transaction(async (tx) => {
-      const rows = [];
-      for (const q of questions) {
-        const { content, options, solution, subtopicName, difficulty, type } = q;
+        const rows = [];
+        for (const q of questions) {
+          const { content, options, solution, subtopicName, difficulty, type } = q;
 
-        let subtopic = await tx.subtopic.findFirst({
-          where: { name: subtopicName },
-        });
+          let subtopic = await tx.subtopic.findFirst({
+            where: { name: subtopicName },
+          });
 
-        if (!subtopic) {
-          subtopic = await prisma.subtopic.findFirst();
-        }
+          if (!subtopic) {
+            subtopic = await tx.subtopic.findFirst();
+          }
 
-        const created = await tx.question.create({
-          data: {
-            content,
-            type: type || "MCQ",
-            difficulty: difficulty || "MEDIUM",
-            subtopicId: subtopic?.id || null,
-            solution,
-            options: {
-              create: options.map((opt) => ({
-                content: opt.content,
-                isCorrect: opt.isCorrect,
-              })),
+          const created = await tx.question.create({
+            data: {
+              content,
+              type: type || "MCQ",
+              difficulty: difficulty || "MEDIUM",
+              subtopicId: subtopic?.id || null,
+              solution,
+              options: {
+                create: options.map((opt) => ({
+                  content: opt.content,
+                  isCorrect: opt.isCorrect,
+                })),
+              },
             },
-          },
-        });
-        rows.push(created);
-      }
-      return rows;
+          });
+          rows.push(created);
+        }
+        return rows;
       }, { timeout: 30000 });
 
       return NextResponse.json({ success: true, count: createdQuestions.length });
