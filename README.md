@@ -27,7 +27,7 @@ CATPrep helps MBA aspirants prepare systematically by combining structured topic
 
 - **Full Mock Tests** — Timed CAT simulations with scoring and percentile estimates
 - **Quant / VARC / LRDI** — Topic-wise subtopics, formula sheets, practice, and tests
-- **Previous Year CAT Papers** — Slot-wise PYQ mocks (2020–2025) with CAT-style exam UI
+- **CAT-style previous-year paper simulations** — Slot-wise simulations (2020–2025); seeded questions are synthetic placeholders, not verified official papers
 - **Progress Tracking** — Subtopic checklists and completion states
 - **Performance Analytics** — Section strengths, trends, and attempt history
 - **Dashboard** — Daily goals, streaks, and quick navigation
@@ -108,6 +108,8 @@ Full guide: [docs/Deployment.md](./docs/Deployment.md)
 - [Installation](./docs/Installation.md) — Local development
 - [Deployment](./docs/Deployment.md) — Vercel + Neon production setup
 - [Architecture](./docs/Architecture.md) — System design
+- [Engineering audit](./docs/Engineering-Audit.md) — Code review and improvement plan
+- [Interview guide](./docs/Interview-Guide.md) — Architecture, workflows and engineering trade-offs
 - [Changelog](./CHANGELOG.md) — Release history
 
 ## Scripts
@@ -120,6 +122,7 @@ Full guide: [docs/Deployment.md](./docs/Deployment.md)
 | `npm run db:up` | Start local Postgres (Docker) |
 | `npm run db:push` | Push Prisma schema |
 | `npm run db:seed` | Seed questions & optional demo users |
+| `npm run test:unit` | Scoring and exam response unit tests |
 | `npm run test:e2e` | Playwright E2E tests |
 
 ## Contributing
