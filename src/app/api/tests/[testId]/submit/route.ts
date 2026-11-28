@@ -150,125 +150,128 @@ export async function POST(
     else if (pctScore >= 5) percentile = 75.0;
 
     // Save attempt to database
-    const attempt = await prisma.attempt.create({
-      data: {
-        userId,
-        testId,
-        score,
-        percentile,
-        accuracy,
-        timeSpent,
-        correctCount,
-        incorrectCount,
-        unattemptedCount,
-        answers: {
-          create: answersToCreate,
+    const attempt = await prisma.$transaction(async (tx) => {
+      const attempt = await tx.attempt.create({
+        data: {
+          userId,
+          testId,
+          score,
+          percentile,
+          accuracy,
+          timeSpent,
+          correctCount,
+          incorrectCount,
+          unattemptedCount,
+          answers: {
+            create: answersToCreate,
+          },
         },
-      },
-    });
-
-    // Update Daily solved targets
-    const attemptedAnswers = answersToCreate.filter(
-      (a) => a.selectedOptionId !== null || (a.titaAnswer !== null && a.titaAnswer !== "")
-    );
-    const questionIds = attemptedAnswers.map((a) => a.questionId);
-    
-    let quantSolvedIncrement = 0;
-    let varcSolvedIncrement = 0;
-    let lrdiSolvedIncrement = 0;
-
-    if (questionIds.length > 0) {
-      const questionsWithCategories = await prisma.question.findMany({
-        where: { id: { in: questionIds } },
-        include: {
-          subtopic: {
-            include: {
-              topic: true,
+      });
+  
+      // Update Daily solved targets
+      const attemptedAnswers = answersToCreate.filter(
+        (a) => a.selectedOptionId !== null || (a.titaAnswer !== null && a.titaAnswer !== "")
+      );
+      const questionIds = attemptedAnswers.map((a) => a.questionId);
+      
+      let quantSolvedIncrement = 0;
+      let varcSolvedIncrement = 0;
+      let lrdiSolvedIncrement = 0;
+  
+      if (questionIds.length > 0) {
+        const questionsWithCategories = await tx.question.findMany({
+          where: { id: { in: questionIds } },
+          include: {
+            subtopic: {
+              include: {
+                topic: true,
+              },
             },
           },
-        },
-      });
-
-      questionsWithCategories.forEach((q) => {
-        const category = q.subtopic?.topic?.category;
-        if (category === "QUANT") quantSolvedIncrement++;
-        else if (category === "VARC") varcSolvedIncrement++;
-        else if (category === "LRDI") lrdiSolvedIncrement++;
-      });
-    }
-
-    if (quantSolvedIncrement === 0 && varcSolvedIncrement === 0 && lrdiSolvedIncrement === 0) {
-      const attemptedCount = attemptedAnswers.length;
-      if (test.category === "QUANT") quantSolvedIncrement = attemptedCount;
-      else if (test.category === "VARC") varcSolvedIncrement = attemptedCount;
-      else if (test.category === "LRDI") lrdiSolvedIncrement = attemptedCount;
-    }
-
-    if (quantSolvedIncrement > 0 || varcSolvedIncrement > 0 || lrdiSolvedIncrement > 0) {
-      const dateStr = getLocalDateString();
-      await prisma.dailyGoalProgress.upsert({
-        where: {
-          userId_date: {
-            userId,
-            date: dateStr,
-          },
-        },
-        update: {
-          quantSolved: { increment: quantSolvedIncrement },
-          varcSolved: { increment: varcSolvedIncrement },
-          lrdiSolved: { increment: lrdiSolvedIncrement },
-        },
-        create: {
-          userId,
-          date: dateStr,
-          quantGoal: 10,
-          varcGoal: 6,
-          lrdiGoal: 4,
-          quantSolved: quantSolvedIncrement,
-          varcSolved: varcSolvedIncrement,
-          lrdiSolved: lrdiSolvedIncrement,
-        },
-      });
-    }
-
-    // Check off Topic Test completion milestone in UserProgress
-    // We can find the subtopicId from one of the questions
-    const sampleQuestion = testQuestions.find((q) => q.subtopicId);
-    if (sampleQuestion?.subtopicId && test.type === "TOPIC") {
-      await prisma.userProgress.upsert({
-        where: {
-          userId_subtopicId: {
-            userId,
-            subtopicId: sampleQuestion.subtopicId,
-          },
-        },
-        update: {
-          topicTestCompleted: true,
-        },
-        create: {
-          userId,
-          subtopicId: sampleQuestion.subtopicId,
-          topicTestCompleted: true,
-        },
-      });
-    }
-
-    // Check achievement triggers
-    // 2. First mock attempted achievement
-    if (test.type === "MOCK") {
-      const existingAch = await prisma.achievement.findFirst({
-        where: { userId, title: "First Mock Attempted" }
-      });
-      if (!existingAch) {
-        await prisma.achievement.create({
-          data: {
-            title: "First Mock Attempted",
-            description: "Submitted your first full-length CAT mock test.",
-            userId
-          }
+        });
+  
+        questionsWithCategories.forEach((q) => {
+          const category = q.subtopic?.topic?.category;
+          if (category === "QUANT") quantSolvedIncrement++;
+          else if (category === "VARC") varcSolvedIncrement++;
+          else if (category === "LRDI") lrdiSolvedIncrement++;
         });
       }
-    }
+  
+      if (quantSolvedIncrement === 0 && varcSolvedIncrement === 0 && lrdiSolvedIncrement === 0) {
+        const attemptedCount = attemptedAnswers.length;
+        if (test.category === "QUANT") quantSolvedIncrement = attemptedCount;
+        else if (test.category === "VARC") varcSolvedIncrement = attemptedCount;
+        else if (test.category === "LRDI") lrdiSolvedIncrement = attemptedCount;
+      }
+  
+      if (quantSolvedIncrement > 0 || varcSolvedIncrement > 0 || lrdiSolvedIncrement > 0) {
+        const dateStr = getLocalDateString();
+        await tx.dailyGoalProgress.upsert({
+          where: {
+            userId_date: {
+              userId,
+              date: dateStr,
+            },
+          },
+          update: {
+            quantSolved: { increment: quantSolvedIncrement },
+            varcSolved: { increment: varcSolvedIncrement },
+            lrdiSolved: { increment: lrdiSolvedIncrement },
+          },
+          create: {
+            userId,
+            date: dateStr,
+            quantGoal: 10,
+            varcGoal: 6,
+            lrdiGoal: 4,
+            quantSolved: quantSolvedIncrement,
+            varcSolved: varcSolvedIncrement,
+            lrdiSolved: lrdiSolvedIncrement,
+          },
+        });
+      }
+  
+      // Check off Topic Test completion milestone in UserProgress
+      // We can find the subtopicId from one of the questions
+      const sampleQuestion = testQuestions.find((q) => q.subtopicId);
+      if (sampleQuestion?.subtopicId && test.type === "TOPIC") {
+        await tx.userProgress.upsert({
+          where: {
+            userId_subtopicId: {
+              userId,
+              subtopicId: sampleQuestion.subtopicId,
+            },
+          },
+          update: {
+            topicTestCompleted: true,
+          },
+          create: {
+            userId,
+            subtopicId: sampleQuestion.subtopicId,
+            topicTestCompleted: true,
+          },
+        });
+      }
+  
+      // Check achievement triggers
+      // 2. First mock attempted achievement
+      if (test.type === "MOCK") {
+        const existingAch = await tx.achievement.findFirst({
+          where: { userId, title: "First Mock Attempted" }
+        });
+        if (!existingAch) {
+          await tx.achievement.create({
+            data: {
+              title: "First Mock Attempted",
+              description: "Submitted your first full-length CAT mock test.",
+              userId
+            }
+          });
+        }
+      }
+      return attempt;
+    });
 
     return NextResponse.json({ success: true, attemptId: attempt.id });
   } catch (error: unknown) {
