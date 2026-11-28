@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@prisma/client";
 import { parsePyqSubmission } from "@/lib/exam-validation";
 import { resolveUserId } from "@/lib/pyq/auth";
 import { evaluateAnswer, scoreSection, estimatePercentile } from "@/lib/pyq/scoring";
 import type { CatSection } from "@/lib/pyq/constants";
 
 async function updateUserAnalytics(
+  tx: Prisma.TransactionClient,
   userId: string,
   score: number,
   percentile: number,
   sectionScores: { section: string; accuracy: number }[]
 ) {
-  const existing = await prisma.userAnalytics.findUnique({ where: { userId } });
+  const existing = await tx.userAnalytics.findUnique({ where: { userId } });
   const testsTaken = (existing?.testsTaken ?? 0) + 1;
   const pyqMocksTaken = (existing?.pyqMocksTaken ?? 0) + 1;
   const bestScore = Math.max(existing?.bestScore ?? 0, score);
@@ -48,7 +50,7 @@ async function updateUserAnalytics(
     monthly.push({ month: monthKey, avgScore: score, count: 1 });
   }
 
-  await prisma.userAnalytics.upsert({
+  await tx.userAnalytics.upsert({
     where: { userId },
     create: {
       userId,
@@ -115,6 +117,10 @@ export async function POST(
     });
 
     if (!paper) return NextResponse.json({ error: "Paper not found" }, { status: 404 });
+
+    if (sessionId && !(await prisma.examSession.findFirst({ where: { id: sessionId, userId, paperId }, select: { id: true } }))) {
+      return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    }
 
     const allQuestions = paper.sections.flatMap((sec) =>
       sec.questions.map((pq) => ({
@@ -191,60 +197,64 @@ export async function POST(
     const attemptedTotal = totalCorrect + totalIncorrect;
     const accuracy = attemptedTotal > 0 ? Math.round((totalCorrect / attemptedTotal) * 100) : 0;
 
-    const attempt = await prisma.attempt.create({
-      data: {
-        userId,
-        catPyqPaperId: paperId,
-        testId: null,
-        score: totalScore,
-        percentile,
-        accuracy,
-        timeSpent: timeSpent ?? 0,
-        correctCount: totalCorrect,
-        incorrectCount: totalIncorrect,
-        unattemptedCount: totalUnattempted,
-        answers: { create: answersToCreate },
-        sectionScores: {
-          create: sectionScoresData.map((s) => ({
-            section: s.section,
-            score: s.score,
-            correctCount: s.correct,
-            incorrectCount: s.incorrect,
-            unattemptedCount: s.unattempted,
-            attemptedCount: s.attempted,
-            accuracy: s.accuracy,
-            timeSpent: Math.round((timeSpent ?? 0) / 3),
-          })),
-        },
-      },
-    });
-
-    if (sessionId) {
-      await prisma.examSession.updateMany({
-        where: { id: sessionId, userId, paperId },
-        data: { completed: true },
-      });
-    }
-
-    await updateUserAnalytics(
-      userId,
-      totalScore,
-      percentile,
-      sectionScoresData.map((s) => ({ section: s.section, accuracy: s.accuracy }))
-    );
-
-    const existingPyqAch = await prisma.achievement.findFirst({
-      where: { userId, title: "First PYQ Mock Completed" },
-    });
-    if (!existingPyqAch) {
-      await prisma.achievement.create({
+    const attempt = await prisma.$transaction(async (tx) => {
+      const attempt = await tx.attempt.create({
         data: {
           userId,
-          title: "First PYQ Mock Completed",
-          description: "Completed your first Previous Year CAT full mock.",
+          catPyqPaperId: paperId,
+          testId: null,
+          score: totalScore,
+          percentile,
+          accuracy,
+          timeSpent: timeSpent ?? 0,
+          correctCount: totalCorrect,
+          incorrectCount: totalIncorrect,
+          unattemptedCount: totalUnattempted,
+          answers: { create: answersToCreate },
+          sectionScores: {
+            create: sectionScoresData.map((s) => ({
+              section: s.section,
+              score: s.score,
+              correctCount: s.correct,
+              incorrectCount: s.incorrect,
+              unattemptedCount: s.unattempted,
+              attemptedCount: s.attempted,
+              accuracy: s.accuracy,
+              timeSpent: Math.round((timeSpent ?? 0) / 3),
+            })),
+          },
         },
       });
-    }
+  
+      if (sessionId) {
+        await tx.examSession.updateMany({
+          where: { id: sessionId, userId, paperId },
+          data: { completed: true },
+        });
+      }
+  
+      await updateUserAnalytics(
+        tx,
+        userId,
+        totalScore,
+        percentile,
+        sectionScoresData.map((s) => ({ section: s.section, accuracy: s.accuracy }))
+      );
+  
+      const existingPyqAch = await tx.achievement.findFirst({
+        where: { userId, title: "First PYQ Mock Completed" },
+      });
+      if (!existingPyqAch) {
+        await tx.achievement.create({
+          data: {
+            userId,
+            title: "First PYQ Mock Completed",
+            description: "Completed your first Previous Year CAT full mock.",
+          },
+        });
+      }
+      return attempt;
+    });
 
     return NextResponse.json({ success: true, attemptId: attempt.id });
   } catch (error: unknown) {
