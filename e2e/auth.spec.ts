@@ -6,7 +6,7 @@ test.describe("Authentication", () => {
     await expect(page.getByRole("link", { name: /start/i })).toBeVisible();
     await page.getByRole("link", { name: /start/i }).click();
     await expect(page).toHaveURL(/\/login/);
-    await expect(page.getByText("Welcome back")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Welcome back", exact: true })).toBeVisible();
   });
 
   test("demo user can sign in and reach dashboard", async ({ page }) => {
@@ -15,6 +15,6 @@ test.describe("Authentication", () => {
     await page.getByLabel("Password").fill("password123");
     await page.getByRole("button", { name: /sign in/i }).click();
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
-    await expect(page.getByText(/welcome back/i)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /^Welcome back,/i })).toBeVisible();
   });
 });
