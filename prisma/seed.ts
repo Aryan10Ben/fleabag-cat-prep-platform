@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
 import { quantFixture } from "./quant-fixtures";
+import { readingPassage, readingFixture, reasoningSet, reasoningFixture, verbalFixture } from "./reasoning-fixtures";
 
 const prisma = new PrismaClient();
 
@@ -502,35 +503,16 @@ async function main() {
   const rcPassagesData: { id: string; subtopicId: string; title: string; content: string }[] = [];
   const rcSubtopics = ["Science & Technology RC", "History & Culture RC", "Philosophy RC", "Economics RC"];
 
-  const rcPassageTemplates = [
-    {
-      title: "Quantum Computing Horizons",
-      content: "Quantum computing represents a paradigm shift in computing technology. Unlike classical computers that encode information in bits (0s and 1s), quantum computers use qubits, which can exist in a superposition of states. This allows quantum systems to evaluate complex computations in parallel. Furthermore, entanglement allows qubits that are physically separated to share state instantly. The main hurdle remains decoherence, where external noise disrupts the fragile quantum states. Overcoming this will unlock cryptanalytic and molecular simulation breakthroughs."
-    },
-    {
-      title: "The Roman Imperial Collapse",
-      content: "Historians have long debated the primary drivers of the fall of the Western Roman Empire. While Edward Gibbon emphasized moral decay and the rise of Christianity, modern material history focuses on economic stagnation, soil exhaustion, and climate fluctuations. The empire's reliance on slave labor disincentivized technological innovation, while administrative bloat required unsustainable tax rates. Combined with migrations and localized inflation, the political structure fractured under its own weight rather than falling to a single military blow."
-    },
-    {
-      title: "Existentialism and Choice",
-      content: "Existentialism, popularised by Sartre, Camus, and de Beauvoir, asserts that 'existence precedes essence.' Humans are not born with a predefined purpose; instead, they must construct meaning through autonomous choices. This radical freedom induces existential dread or anxiety, as there is no moral framework to shift responsibility onto. Living authentically means accepting this anxiety and acting decisively, whereas denial of choice is termed 'bad faith' by Sartre."
-    },
-    {
-      title: "Behavioral Economics and Nudges",
-      content: "Classical economics assumes agents are rational actors maximizing utility. Behavioral economics, spearheaded by Kahneman and Tversky, proves that humans rely on heuristics that yield systematic cognitive biases. For instance, loss aversion dictates that losing $100 hurts twice as much as gaining $100 pleases. By designing choice architectures using subtle 'nudges'—like changing default choices for pension savings—policy makers can guide individuals toward optimal choices without restricting freedom."
-    }
-  ];
-
   for (const sName of rcSubtopics) {
     const sId = subtopicMap[sName];
     for (let pIdx = 1; pIdx <= 10; pIdx++) {
-      const template = rcPassageTemplates[(pIdx - 1) % rcPassageTemplates.length];
+      const template = readingPassage(sName,pIdx);
       const pId = randomUUID();
       rcPassagesData.push({
         id: pId,
         subtopicId: sId,
-        title: `${template.title} - Set ${pIdx}`,
-        content: `${template.content} This is passage section ${pIdx} evaluating advanced reading comprehension markers. It is designed to test structural reasoning, critical inferences, and vocabulary in context for the CAT exam.`
+        title: template.title,
+        content: template.content
       });
     }
   }
@@ -545,31 +527,16 @@ async function main() {
   const lrdiSetsData: { id: string; subtopicId: string; title: string; description: string }[] = [];
   const lrdiSubtopics = ["Arrangement", "Games and Tournaments", "Selection", "Distribution", "Venn Diagram", "Caselets", "Mixed Sets"];
 
-  const lrdiSetTemplates = [
-    {
-      title: "Circular Seating Grid",
-      description: "Eight delegates - A, B, C, D, E, F, G, and H sit around a circular table facing the center. A sits third to the left of G, who sits adjacent to C. F sits opposite to D. H sits adjacent to neither G nor A. B sits adjacent to E. Exactly three seats separate E and G."
-    },
-    {
-      title: "Round Robin Statistics",
-      description: "Four tennis players - P, Q, R, and S play a round-robin tournament where each player plays every other player exactly once. A win gets 2 points, draw 1 point, and loss 0. P finished with 4 points, Q had 3 points. No player remained undefeated. R and S draw their match."
-    },
-    {
-      title: "Project Allocation Matrix",
-      description: "A manager must select a team of 4 software engineers from a pool of 7 engineers: P, Q, R, S, T, U, and V. At least one of Q or R must be selected. If P is selected, T cannot be selected. S and U must either be selected together or rejected together. V cannot be selected unless R is selected."
-    }
-  ];
-
   for (const sName of lrdiSubtopics) {
     const sId = subtopicMap[sName];
     for (let setIdx = 1; setIdx <= 10; setIdx++) {
-      const template = lrdiSetTemplates[(setIdx - 1) % lrdiSetTemplates.length];
+      const template = reasoningSet(sName,setIdx);
       const setId = randomUUID();
       lrdiSetsData.push({
         id: setId,
         subtopicId: sId,
-        title: `${template.title} - Case ${setIdx}`,
-        description: `${template.description} Analyze the conditions for Set ${setIdx} and answer the 10 questions linked below.`
+        title: template.title,
+        description: template.description
       });
     }
   }
@@ -615,7 +582,7 @@ async function main() {
       subtopicQuestionsMap[sub.id].push(qId);
 
       const difficulty = qIdx <= 33 ? "EASY" : qIdx <= 67 ? "MEDIUM" : "HARD";
-      const type = qIdx % 10 === 0 ? "TITA" : "MCQ"; // 10% TITA questions
+      const type = qIdx % 10 === 0 && sub.name !== "Para Summary" ? "TITA" : "MCQ"; // Summary requires MCQ choices.
 
       let content = "";
       let solution = "";
@@ -631,15 +598,8 @@ async function main() {
         const passage = subPassages[passageIndex] || subPassages[0];
         rcPassageId = passage.id;
 
-        content = `According to Passage Set [${passage.title.split("-")[1].trim()}], which of the following statements matches the author's primary argument concerning the topic? (Q-${qIdx})`;
-        solution = `Shortcut / Easiest Way:\nRefer directly to paragraph 2. The author highlights the core mechanisms that define the topic, supporting option A. Options B, C, and D represent common distractors (misstatements or out-of-context facts).`;
-        correctAnsText = "Option A represents the primary argument supported by the text.";
-        optionsList = [
-          "Option A represents the primary argument supported by the text.",
-          "Option B contradicts the main thesis in paragraph 1.",
-          "Option C introduces an irrelevant external fact.",
-          "Option D exaggerates a minor detail in the passage."
-        ];
+        const f = readingFixture(sub.name,passageIndex+1,(qIdx-1)%10+1);
+        content=f.content;solution=f.solution;correctAnsText=f.answer;optionsList=f.options;
       } else if (isLRDI) {
         // Link to one of the 10 LRDI Sets
         const setIndex = Math.floor((qIdx - 1) / 10);
@@ -647,10 +607,8 @@ async function main() {
         const lrdiSet = subSets[setIndex] || subSets[0];
         lrdiSetId = lrdiSet.id;
 
-        content = `Based on the parameters defined in [${lrdiSet.title.split("-")[1].trim()}], what is the value or position that satisfies all conditions? (Q-${qIdx})`;
-        solution = `Shortcut / Easiest Way:\nWrite down the grid of constraints. Under the given conditions, the values fall into a linear sequence. The only option matching all bounds is the correct answer.`;
-        correctAnsText = "Value = 4 (or Option A)";
-        optionsList = ["Value = 4 (or Option A)", "Value = 6", "Value = 2", "Cannot be determined"];
+        const f = reasoningFixture(sub.name,setIndex+1,(qIdx-1)%10+1);
+        content=f.content;solution=f.solution;correctAnsText=f.answer;optionsList=f.options;
       } else {
         if (sub.category === "QUANT") {
           const fixture = quantFixture(subtopicsList.indexOf(sub), qIdx);
@@ -659,16 +617,9 @@ async function main() {
           correctAnsText = fixture.answer;
           optionsList = fixture.options;
         } else {
-          // Verbal Ability fallback
-          content = `Choose the option that represents the best summary of the paragraph about ${sub.name} (Q-${qIdx}).`;
-          solution = `Shortcut / Easiest Way:\nIdentify key arguments: sentence 1 introduces premise, sentence 2 limits scope. Option A correctly aggregates these items without adding out-of-bounds claims.`;
-          correctAnsText = "Option A correctly captures all core claims without logic distortions.";
-          optionsList = [
-            "Option A correctly captures all core claims without logic distortions.",
-            "Option B misses the primary limitation outlined in sentence 2.",
-            "Option C overgeneralizes the conclusion.",
-            "Option D contradicts the introductory premise."
-          ];
+          const f = verbalFixture(sub.name,qIdx);
+          content=f.content;solution=f.solution;correctAnsText=f.answer;optionsList=f.options;
+
         }
       }
 
@@ -695,9 +646,8 @@ async function main() {
         solution
       });
 
-      // Quant TITA questions have independently calculable numeric keys.
-      // Legacy verbal/reasoning templates need author review; do not invent keys.
-      if (type === "TITA" && sub.category === "QUANT") {
+      // Every new TITA fixture has a specific numeric answer key.
+      if (type === "TITA") {
         optionsToInsert.push({ id: `opt-${qId}-0`, content: correctAnsText, isCorrect: true, questionId: qId });
       }
       // Add to Options

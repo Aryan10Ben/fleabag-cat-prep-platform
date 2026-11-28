@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import, fix/catprep-v2-refresh-recovery]
+    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import, fix/catprep-v2-refresh-recovery, fix/catprep-v2-varc-lrdi-fixtures]
   pull_request:
-    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import]
+    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import, fix/catprep-v2-refresh-recovery]
 
 jobs:
   lint-and-build:
