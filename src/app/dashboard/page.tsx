@@ -1,6 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import type { DashboardProgress, DashboardAnalytics } from "@/types/dashboard";
+import DashboardLoading from "@/components/dashboard/DashboardLoading";
+import RecentMockPerformance from "@/components/dashboard/RecentMockPerformance";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { CircularProgress } from "@/components/CircularProgress";
@@ -21,20 +24,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-const quotes = [
-  "Success is built one question at a time.",
-  "Every percentile starts with one solved problem.",
-  "Consistency beats intensity.",
-  "Your potential is endless. Go do the work.",
-  "Focus on the process, not the score.",
-];
-
 export default function Dashboard() {
   const { data: session, status } = useSession();
   const router = useRouter();
   
   const [loading, setLoading] = useState(true);
-  const [loadingQuote, setLoadingQuote] = useState("");
   // Skip cinematic screen if coming from login
   const [skipScreen] = useState(() => {
     if (typeof window !== "undefined") {
@@ -46,11 +40,11 @@ export default function Dashboard() {
     }
     return false;
   });
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<DashboardProgress | null>(null);
   const [analytics, setAnalytics] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const refreshData = async () => {
+  const refreshData = useCallback(async () => {
     try {
       const [progRes, analyticsRes] = await Promise.all([
         fetch("/api/user/progress"),
@@ -61,14 +55,14 @@ export default function Dashboard() {
     } catch (err) {
       console.error(err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     window.addEventListener("daily-goals-updated", refreshData);
     return () => {
       window.removeEventListener("daily-goals-updated", refreshData);
     };
-  }, []);
+  }, [refreshData]);
 
   // Auth Redirect
   useEffect(() => {
@@ -77,89 +71,31 @@ export default function Dashboard() {
     }
   }, [status, router]);
 
-  // Loading quotes cycle
-  useEffect(() => {
-    setLoadingQuote(quotes[Math.floor(Math.random() * quotes.length)]);
-    const quoteInterval = setInterval(() => {
-      setLoadingQuote(quotes[Math.floor(Math.random() * quotes.length)]);
-    }, 2500);
-    return () => clearInterval(quoteInterval);
-  }, []);
-
   // Fetch dashboard stats
   useEffect(() => {
+    if (status !== "authenticated") return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const fetchData = async () => {
       try {
-        const res = await fetch("/api/user/progress");
-        if (res.ok) {
-          const result = await res.json();
-          setData(result);
-        }
+        const res = await fetch("/api/user/progress", { signal: controller.signal });
+        if (res.ok && !controller.signal.aborted) setData(await res.json());
       } catch (err) {
-        console.error("Dashboard data load error:", err);
+        if (!controller.signal.aborted) console.error("Dashboard data load error:", err);
       } finally {
-        // Simulate premium loading delay
-        const timer = setTimeout(() => {
-          setLoading(false);
-        }, 1500);
-        return () => clearTimeout(timer);
+        // Retain the original cinematic loading duration.
+        if (!controller.signal.aborted) timer = setTimeout(() => setLoading(false), 1500);
       }
     };
-    if (status === "authenticated") {
-      fetchData();
-    }
+    void fetchData();
+    return () => {
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [status]);
 
   if (!skipScreen && (status === "loading" || loading)) {
-    return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center text-white overflow-hidden">
-        {/* Fleabag painting background */}
-        <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat scale-105"
-          style={{ backgroundImage: "url('/fleabag-bg.jpg')" }}
-        ></div>
-        {/* Dark cinematic overlay */}
-        <div className="absolute inset-0 bg-black/65 backdrop-blur-[2px]"></div>
-        {/* Subtle vignette */}
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(0,0,0,0.5)_100%)]"></div>
-
-        {/* Content */}
-        <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 space-y-8">
-
-          {/* Slow spinning ring */}
-          <div className="relative flex items-center justify-center h-24 w-24 mb-4 animate-fadeInUp">
-            <div className="absolute inset-0 rounded-full border border-white/10"></div>
-            <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-white/30 animate-spin-slow"></div>
-            <div className="absolute inset-2 rounded-full border border-white/5"></div>
-            <span className="text-xs font-light tracking-[0.25em] text-white/70 uppercase">
-              Bored :)
-            </span>
-          </div>
-
-          {/* Main text — two lines */}
-          <div className="space-y-2 animate-fadeInUp-delay">
-            <h2 className="font-playfair text-2xl md:text-3xl font-light tracking-wide text-white/70 leading-none">
-              i Know
-            </h2>
-            <h2 className="font-playfair text-4xl md:text-5xl font-bold tracking-tight text-white leading-tight">
-              Keep doing it
-            </h2>
-          </div>
-
-          {/* Decorative divider */}
-          <div className="flex items-center justify-center gap-3 animate-fadeInUp-delay2">
-            <div className="h-px w-16 bg-gradient-to-r from-transparent to-white/25"></div>
-            <div className="h-1.5 w-1.5 rounded-full bg-white/30"></div>
-            <div className="h-px w-16 bg-gradient-to-l from-transparent to-white/25"></div>
-          </div>
-
-          {/* Subtitle */}
-          <p className="font-playfair text-lg md:text-xl italic font-light text-white/60 tracking-[0.15em] animate-fadeInUp-delay2">
-            &ldquo;it will pass&rdquo;
-          </p>
-        </div>
-      </div>
-    );
+    return <DashboardLoading />;
   }
 
   // Fallbacks if fetch fails or is still loading
@@ -370,54 +306,7 @@ export default function Dashboard() {
           </div>
 
           {/* Recent mock performance */}
-          <div className="bg-white dark:bg-slate-950 p-6 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
-            <div className="flex justify-between items-center">
-              <h2 className="text-lg font-bold tracking-tight">Recent Mock Performance</h2>
-              <Link href="/performance" className="text-xs font-semibold text-indigo-600 hover:underline flex items-center gap-1">
-                All Scores <ArrowUpRight className="h-3 w-3" />
-              </Link>
-            </div>
-            
-            {recentAttempts.length === 0 ? (
-              <div className="p-8 border border-dashed rounded-xl flex flex-col items-center justify-center text-center text-slate-400 dark:text-slate-600 space-y-3">
-                <Clock className="h-8 w-8" />
-                <div>
-                  <p className="text-sm font-bold">No Mock Attempts Recorded Yet</p>
-                  <p className="text-xs mt-1">Start by taking a Full Mock Test to track metrics.</p>
-                </div>
-                <Link
-                  href="/mock-tests"
-                  className="px-4 py-2 bg-indigo-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
-                >
-                  Take a Mock Test
-                </Link>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {recentAttempts.map((attempt: any) => (
-                  <div key={attempt.id} className="py-3.5 flex items-center justify-between first:pt-0 last:pb-0">
-                    <div className="space-y-1">
-                      <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                        {attempt.test?.name || attempt.catPyqPaper?.title || "Practice Attempt"}
-                      </p>
-                      <div className="flex items-center gap-3 text-xs text-slate-400">
-                        <span>Score: <strong className="text-slate-700 dark:text-slate-350">{attempt.score}</strong></span>
-                        <span>•</span>
-                        <span>Accuracy: <strong className="text-slate-700 dark:text-slate-350">{attempt.accuracy}%</strong></span>
-                        <span>•</span>
-                        <span>Time: {Math.round(attempt.timeSpent / 60)} mins</span>
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="text-sm font-black text-indigo-600 dark:text-indigo-400">{attempt.percentile}%ile</span>
-                      <p className="text-xs tracking-wide text-slate-400 mt-1">Estimated</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <RecentMockPerformance recentAttempts={recentAttempts} />
 
         </div>
 
@@ -515,7 +404,7 @@ export default function Dashboard() {
             </div>
             
             <div className="grid grid-cols-4 gap-3">
-              {achievements.slice(0, 4).map((ach: any) => (
+              {achievements.slice(0, 4).map((ach) => (
                 <div
                   key={ach.id}
                   className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800 text-center flex flex-col items-center justify-center space-y-1 hover:bg-blue-550/10 cursor-pointer group"
