@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, fix/catprep-v2-exam-reliability]
+    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery]
   pull_request:
-    branches: [main, refactor/integrated-quality-review]
+    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability]
 
 jobs:
   lint-and-build:
