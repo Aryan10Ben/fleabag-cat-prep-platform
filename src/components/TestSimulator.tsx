@@ -221,8 +221,10 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   },[started,submitting,showSectionWarning,questions.length,isFullMock,currentSection,sectionTimers,secondsLeft,handleSectionTimeUp,handleSubmit]);
 
   const handleVisitQuestion = (index: number) => {
+    const question = activeQuestions[index];
+    if (!question || !Number.isInteger(index) || index < 0) return;
     setCurrentIndex(index);
-    const qId = activeQuestions[index].id;
+    const qId = question.id;
     setAnswers((prev) => ({
       ...prev,
       [qId]: { ...prev[qId], visited: true },
@@ -514,7 +516,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
                     ...prev,
                     [qId]: { ...prev[qId], isMarkedReview: true },
                   }));
-                  if (currentIndex < questions.length - 1) handleVisitQuestion(currentIndex + 1);
+                  if (currentIndex < activeQuestions.length - 1) handleVisitQuestion(currentIndex + 1);
                 }}
               />
             </div>
@@ -549,7 +551,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
                     ...prev,
                     [qId]: { ...prev[qId], isMarkedReview: true },
                   }));
-                  if (currentIndex < questions.length - 1) handleVisitQuestion(currentIndex + 1);
+                  if (currentIndex < activeQuestions.length - 1) handleVisitQuestion(currentIndex + 1);
                 }}
               />
             </div>
