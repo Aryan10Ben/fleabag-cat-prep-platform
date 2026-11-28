@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery]
+    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security]
   pull_request:
-    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability]
+    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards]
 
 jobs:
   lint-and-build:
@@ -78,6 +78,5 @@ jobs:
       - run: npm ci
       - name: Report unused dependencies, files and exports
         run: npx --yes knip@6.43.0 --no-exit-code
-      - name: Report dependency advisories
+      - name: Enforce high and critical dependency advisory gate
         run: npm audit --audit-level=high
-        continue-on-error: true

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getErrorMessage } from "@/lib/errors";
+import { parseQuestionLimit } from "@/lib/request-validation";
 import { prisma } from "@/lib/prisma";
 import { toExamQuestion } from "@/lib/exam-question";
 
@@ -9,7 +9,8 @@ export async function GET(req: NextRequest) {
     const subtopicId = searchParams.get("subtopicId");
     const testId = searchParams.get("testId");
     const difficulty = searchParams.get("difficulty");
-    const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 100;
+    const limit = parseQuestionLimit(searchParams.get("limit"));
+    if (limit === null) return NextResponse.json({ error: "limit must be an integer from 1 to 100" }, { status: 400 });
 
     if (testId) {
       const testQuestions = await prisma.testQuestion.findMany({
