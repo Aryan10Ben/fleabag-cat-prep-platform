@@ -29,14 +29,14 @@ export async function POST(
     const auth = await requireAuth();
     if (!auth.ok) return auth.response;
 
-    const rateCheck = checkRateLimit(
+    const rateCheck = await checkRateLimit(
       `${getClientIp(req)}:${auth.userId}`,
       RATE_LIMITS.submit
     );
     if (!rateCheck.ok) {
       return NextResponse.json(
-        { error: `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
-        { status: 429 }
+        { error: rateCheck.unavailable ? "Submission temporarily unavailable. Please retry." : `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
+        { status: rateCheck.unavailable ? 503 : 429, headers: { "Retry-After": String(rateCheck.retryAfterSeconds) } }
       );
     }
 

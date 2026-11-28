@@ -19,8 +19,9 @@ export const authOptions: NextAuthOptions = {
           throw new Error("Missing email or password");
         }
 
-        const rateCheck = checkRateLimit(credentials.email.toLowerCase(), RATE_LIMITS.auth);
+        const rateCheck = await checkRateLimit(credentials.email.toLowerCase(), RATE_LIMITS.auth);
         if (!rateCheck.ok) {
+          if (rateCheck.unavailable) throw new Error("Sign-in temporarily unavailable. Please retry.");
           throw new Error(`Too many login attempts. Try again in ${rateCheck.retryAfterSeconds}s.`);
         }
 

@@ -90,11 +90,11 @@ export async function POST(
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { checkRateLimit, getClientIp, RATE_LIMITS } = await import("@/lib/rate-limit");
-    const rateCheck = checkRateLimit(`${getClientIp(req)}:${userId}`, RATE_LIMITS.submit);
+    const rateCheck = await checkRateLimit(`${getClientIp(req)}:${userId}`, RATE_LIMITS.submit);
     if (!rateCheck.ok) {
       return NextResponse.json(
-        { error: `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
-        { status: 429 }
+        { error: rateCheck.unavailable ? "Submission temporarily unavailable. Please retry." : `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
+        { status: rateCheck.unavailable ? 503 : 429, headers: { "Retry-After": String(rateCheck.retryAfterSeconds) } }
       );
     }
 
