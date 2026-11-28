@@ -64,3 +64,20 @@ jobs:
           done
           curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null || { cat /tmp/catprep-test-server.log; exit 1; }
           npm run test:e2e
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Report unused dependencies, files and exports
+        run: npx --yes knip@6.43.0 --no-exit-code
+      - name: Report dependency advisories
+        run: npm audit --audit-level=high
+        continue-on-error: true
