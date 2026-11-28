@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { evaluateCalculator } from "@/lib/calculator";
 import { useSession } from "next-auth/react";
@@ -39,29 +39,42 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
   const submissionKeyRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
   const persistRef = useRef<NodeJS.Timeout | null>(null);
+  const saveInFlight = useRef(false);
+  const checkpointRef = useRef({ currentSection, sectionIndex, sectionTimers, answers, questionTimes });
+  const questionIdRef = useRef<string | undefined>(undefined);
+  const expiryHandled = useRef<CatSection | null>(null);
 
-  const sectionQuestions: Question[] =
+  const sectionQuestions: Question[] = useMemo(() =>
     paper?.sections?.find((s) => s.section === currentSection)?.questions?.map((q) => ({
       ...q,
       section: currentSection,
-    })) ?? [];
+    })) ?? [], [paper, currentSection]);
 
   const totalSecondsLeft = CAT_SECTIONS.reduce((sum, sec) => sum + sectionTimers[sec], 0);
 
-  const persistSession = useCallback(async () => {
-    if (!sessionId) return;
-    await fetch(`/api/pyq/session/${sessionId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        currentSection,
-        sectionIndex,
-        sectionTimers,
-        answers,
-        questionTimes,
-      }),
-    });
-  }, [sessionId, currentSection, sectionIndex, sectionTimers, answers, questionTimes]);
+  useEffect(() => {
+    checkpointRef.current = { currentSection, sectionIndex, sectionTimers, answers, questionTimes };
+    questionIdRef.current = sectionQuestions[currentIndex]?.id;
+  }, [currentSection, sectionIndex, sectionTimers, answers, questionTimes, sectionQuestions, currentIndex]);
+
+  const persistSession = useCallback(async (keepalive = false) => {
+    if (!sessionId || saveInFlight.current || submittingRef.current) return;
+    saveInFlight.current = true;
+    try {
+      const response = await fetch(`/api/pyq/session/${sessionId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(checkpointRef.current),
+        keepalive,
+      });
+      if (!response.ok) console.warn("Exam checkpoint not saved", response.status);
+    } catch {
+      // The next scheduled checkpoint retries with the latest state.
+      console.warn("Exam checkpoint request failed");
+    } finally {
+      saveInFlight.current = false;
+    }
+  }, [sessionId]);
 
   useEffect(() => {
     async function init() {
@@ -104,49 +117,47 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         }
         setCurrentSection(sess.currentSection as CatSection);
         setSectionIndex(sess.sectionIndex);
+        setLockedSections(new Set(CAT_SECTIONS.slice(0, sess.sectionIndex)));
       }
       setLoading(false);
     }
-    init();
+    void init().catch((error: unknown) => {
+      console.error("Unable to load exam", error);
+      setLoading(false);
+    });
   }, [paperId]);
 
   useEffect(() => {
-    if (!started) return;
+    if (!started || submitting || showSectionWarning) return;
+    let lastTick = performance.now();
     timerRef.current = setInterval(() => {
-      setSectionTimers((prev) => {
-        const sec = currentSection;
-        if (prev[sec] <= 1) {
-          handleSectionTimeUp();
-          return { ...prev, [sec]: 0 };
-        }
-        return { ...prev, [sec]: prev[sec] - 1 };
-      });
-      const q = sectionQuestions[currentIndex];
-      if (q) {
-        setQuestionTimes((prev) => ({
-          ...prev,
-          [q.id]: (prev[q.id] || 0) + 1,
-        }));
+      const now = performance.now();
+      const elapsed = Math.floor((now - lastTick) / 1000);
+      if (elapsed < 1) return;
+      lastTick += elapsed * 1000;
+      const remaining = checkpointRef.current.sectionTimers[currentSection];
+      const consumed = Math.min(remaining, elapsed);
+      setSectionTimers(prev => ({ ...prev, [currentSection]: Math.max(0, prev[currentSection] - elapsed) }));
+      const questionId = questionIdRef.current;
+      if (questionId && consumed > 0) {
+        setQuestionTimes(prev => ({ ...prev, [questionId]: (prev[questionId] || 0) + consumed }));
       }
-    }, 1000);
+    }, 250);
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [started, currentSection, currentIndex, sectionQuestions]);
+  }, [started, currentSection, submitting, showSectionWarning]);
 
   useEffect(() => {
-    if (!started || !sessionId) return;
-    persistRef.current = setInterval(persistSession, 5000);
+    if (!started || !sessionId || submitting) return;
+    persistRef.current = setInterval(() => { void persistSession(); }, 5000);
+    const onPageHide = () => { void persistSession(true); };
+    window.addEventListener("pagehide", onPageHide);
     return () => {
       if (persistRef.current) clearInterval(persistRef.current);
+      window.removeEventListener("pagehide", onPageHide);
     };
-  }, [started, sessionId, persistSession]);
-
-  useEffect(() => {
-    const onBeforeUnload = () => persistSession();
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [persistSession]);
+  }, [started, sessionId, submitting, persistSession]);
 
   const handleSectionTimeUp = () => {
     setLockedSections((prev) => new Set(prev).add(currentSection));
@@ -172,7 +183,6 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         [firstQ.id]: { ...prev[firstQ.id], visited: true },
       }));
     }
-    persistSession();
   };
 
   const handleSubmit = async () => {
@@ -208,6 +218,12 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
       setSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    if (!started || submitting || sectionTimers[currentSection] > 0 || expiryHandled.current === currentSection) return;
+    expiryHandled.current = currentSection;
+    handleSectionTimeUp();
+  }, [started, submitting, currentSection, sectionTimers, handleSectionTimeUp]);
 
   const formatTime = (s: number) =>
     `${Math.floor(s / 3600) > 0 ? Math.floor(s / 3600) + ":" : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
