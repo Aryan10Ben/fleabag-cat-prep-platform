@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { evaluateCalculator } from "@/lib/calculator";
 import { useSession } from "next-auth/react";
 import { Calculator, Clock, ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import QuestionBody from "./QuestionBody";
@@ -475,7 +476,7 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
                 onClick={() => {
                   if (c === "C") setCalcInput("");
                   else if (c === "=") {
-                    try { setCalcInput(String(Function(`"use strict";return(${calcInput})`)())); } catch { setCalcInput("Err"); }
+                    try { setCalcInput(String(evaluateCalculator(calcInput))); } catch { setCalcInput("Err"); }
                   } else setCalcInput((p) => p + c);
                 }}
                 className={`py-1.5 rounded ${c === "=" ? "bg-indigo-600 text-white" : "bg-slate-100"}`}
