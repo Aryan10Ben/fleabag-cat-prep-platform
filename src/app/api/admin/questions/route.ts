@@ -1,21 +1,19 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
+import type { Prisma } from "@prisma/client";
+import { requireAdmin } from "@/lib/auth-utils";
 
 export async function GET(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || (session.user as any).role !== "ADMIN") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdmin();
+    if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(request.url);
     const category = searchParams.get("category");
     const difficulty = searchParams.get("difficulty");
     const search = searchParams.get("search");
 
-    const where: any = {};
+    const where: Prisma.QuestionWhereInput = {};
     if (category) {
       where.subtopic = {
         topic: {

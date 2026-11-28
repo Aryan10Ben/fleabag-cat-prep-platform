@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
 import { getErrorMessage } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { parseProgressUpdate } from "@/lib/request-validation";
 
 function getLocalDateString() {
   const d = new Date();
@@ -384,12 +385,9 @@ export async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
     const userId = auth.userId;
 
-    const body = await req.json();
-    const { subtopicId, field, value, questionsAnswered } = body; // field = 'formulaSheetRead', etc.
-
-    if (!subtopicId || !field) {
-      return NextResponse.json({ error: "Missing required parameters" }, { status: 400 });
-    }
+    const parsed = parseProgressUpdate(await req.json().catch(() => null));
+    if (!parsed) return NextResponse.json({ error: "Invalid progress update" }, { status: 400 });
+    const { subtopicId, field, value, questionsAnswered } = parsed;
 
     // Update progress row
     const progress = await prisma.userProgress.upsert({
