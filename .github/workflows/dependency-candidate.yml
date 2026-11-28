@@ -1,0 +1,45 @@
+name: Dependency remediation candidate
+on:
+  push:
+    branches: [fix/catprep-v2-dependency-security]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Record initial dependency audit
+        run: npm audit --json > /tmp/audit-before.json || test -s /tmp/audit-before.json
+      - name: Generate explicit compatible security upgrade candidate
+        run: |
+          npm view next@16.4.6 version
+          npm view eslint-config-next@16.4.6 version
+          npm view katex@0.19.1 version
+          npm install --package-lock-only --ignore-scripts --save-exact next@16.4.6 katex@0.19.1
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact eslint-config-next@16.4.6
+          npm audit fix --package-lock-only --ignore-scripts || test -f package-lock.json
+          npm audit --json > /tmp/audit-after.json || test -s /tmp/audit-after.json
+      - name: Publish candidate files for manual review
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          for (const name of ['package.json','package-lock.json','/tmp/audit-before.json','/tmp/audit-after.json']) {
+            const value = fs.readFileSync(name,'utf8');
+            const chunks = value.match(/[\s\S]{1,2500}/g) || [];
+            chunks.forEach((part,i)=>console.log('CATPREP_CANDIDATE '+JSON.stringify({name,i,total:chunks.length,part})));
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-remediation-candidate
+          path: |
+            package.json
+            package-lock.json
+            /tmp/audit-before.json
+            /tmp/audit-after.json
+          retention-days: 7
