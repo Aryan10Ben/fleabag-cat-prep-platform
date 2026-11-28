@@ -1,84 +1,13 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useStudyProgress } from "@/hooks/useStudyProgress";
 import { CircularProgress } from "@/components/CircularProgress";
 import { BookOpen, FileText, Activity, CheckSquare, Square, Play, Sparkles } from "lucide-react";
 import Link from "next/link";
 import SectionTestsPanel from "@/components/SectionTestsPanel";
 
 export default function VarcPage() {
-  const [topics, setTopics] = useState<any[]>([]);
-  const [progressMap, setProgressMap] = useState<Record<string, any>>({});
-  const [varcProgress, setVarcProgress] = useState(0);
-  const [loading, setLoading] = useState(true);
-
-  const fetchVarcData = async () => {
-    try {
-      const res = await fetch("/api/topics?category=VARC");
-      if (res.ok) {
-        const data = await res.json();
-        setTopics(data.topics);
-        
-        const prog: Record<string, any> = {};
-        data.userProgress.forEach((p: any) => {
-          prog[p.subtopicId] = p;
-        });
-        setProgressMap(prog);
-
-        const totalItems = data.topics.reduce((acc: number, t: any) => acc + t.subtopics.length * 4, 0);
-        let completedItems = 0;
-        data.topics.forEach((t: any) => {
-          t.subtopics.forEach((s: any) => {
-            const row = prog[s.id];
-            if (row) {
-              if (row.formulaSheetRead) completedItems++;
-              if (row.practiceQuestionsCompleted) completedItems++;
-              if (row.topicTestCompleted) completedItems++;
-              if (row.revisionDone) completedItems++;
-            }
-          });
-        });
-        setVarcProgress(totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchVarcData();
-  }, []);
-
-  const toggleCheck = async (subtopicId: string, field: string) => {
-    const currentRow = progressMap[subtopicId] || {
-      formulaSheetRead: false,
-      practiceQuestionsCompleted: false,
-      topicTestCompleted: false,
-      revisionDone: false,
-    };
-    const newValue = !currentRow[field];
-
-    const updatedRow = { ...currentRow, [field]: newValue };
-    setProgressMap((prev) => ({ ...prev, [subtopicId]: updatedRow }));
-
-    try {
-      const res = await fetch("/api/user/progress", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subtopicId, field, value: newValue }),
-      });
-      if (res.ok) {
-        fetchVarcData();
-      } else {
-        setProgressMap((prev) => ({ ...prev, [subtopicId]: currentRow }));
-      }
-    } catch (err) {
-      console.error(err);
-      setProgressMap((prev) => ({ ...prev, [subtopicId]: currentRow }));
-    }
-  };
+  const { topics, progressMap, percentage: varcProgress, loading, toggleCheck } = useStudyProgress("VARC");
 
   if (loading) {
     return (
@@ -125,7 +54,7 @@ export default function VarcPage() {
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {topic.subtopics.map((sub: any) => {
+              {topic.subtopics.map((sub) => {
                 const progress = progressMap[sub.id] || {
                   formulaSheetRead: false,
                   practiceQuestionsCompleted: false,

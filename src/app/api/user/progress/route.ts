@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
 
         // Calculate percentages based on actual questions correctly answered
     const totalQuestions = await prisma.question.findMany({
-      include: { subtopic: { include: { topic: true } } }
+      select: { id: true, subtopic: { select: { topic: { select: { category: true } } } } }
     });
     
     let quantTotalQuestions = 0;
@@ -109,8 +109,9 @@ export async function GET(req: NextRequest) {
     let varcCorrect = 0;
     let lrdiCorrect = 0;
     
+    const questionsById = new Map(totalQuestions.map(q => [q.id, q]));
     uniqueCorrectQIds.forEach(qid => {
-      const q = totalQuestions.find(x => x.id === qid);
+      const q = questionsById.get(qid);
       if (q) {
         const cat = q.subtopic?.topic?.category;
         if (cat === "QUANT") quantCorrect++;
