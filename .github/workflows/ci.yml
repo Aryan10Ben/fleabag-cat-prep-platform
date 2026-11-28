@@ -8,7 +8,7 @@ on:
 
 jobs:
   lint-and-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     services:
       postgres:
@@ -27,6 +27,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
+      DIRECT_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
       NEXTAUTH_SECRET: ci-test-secret-key-for-build-only
       NEXTAUTH_URL: http://localhost:3000
       SEED_DEMO_USERS: "false"
