@@ -57,3 +57,19 @@ export function parsePyqSubmission(value: unknown): PyqSubmission | null {
   }
   return { answers, questionTimes, timeSpent: typeof value.timeSpent === "number" ? value.timeSpent : 0, sessionId: typeof value.sessionId === "string" ? value.sessionId : undefined };
 }
+
+export function parsePyqSessionPatch(value: unknown) {
+  if (!record(value)) return null;
+  const sections = ["VARC", "DILR", "QA"] as const;
+  if (typeof value.sectionIndex !== "number" || !Number.isInteger(value.sectionIndex) || sections[value.sectionIndex] !== value.currentSection) return null;
+  if (!record(value.sectionTimers)) return null;
+  const timers = {} as Record<CatSection, number>;
+  for (const section of sections) {
+    const time = value.sectionTimers[section];
+    if (!seconds(time) || time > 2400) return null;
+    timers[section] = time;
+  }
+  const parsed = parsePyqSubmission({ answers: value.answers, questionTimes: value.questionTimes });
+  if (!parsed) return null;
+  return { currentSection: sections[value.sectionIndex], sectionIndex: value.sectionIndex, sectionTimers: timers, answers: parsed.answers, questionTimes: parsed.questionTimes };
+}
