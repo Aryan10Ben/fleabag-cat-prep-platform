@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, refactor/integrated-quality-review]
 
 jobs:
   lint-and-build:
