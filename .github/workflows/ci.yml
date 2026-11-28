@@ -46,7 +46,12 @@ jobs:
       - run: npm run lint
       - run: npm run test:unit
       - run: npm run build
-      - name: Verify attempt ownership against isolated database
+      - name: Seed disposable CI database
+        env:
+          SEED_DEMO_USERS: "true"
+        run: npm run db:seed
+      - run: npx playwright install --with-deps chromium
+      - name: Run browser and API regression suite
         env:
           CATPREP_ISOLATED_TEST_DB: "true"
         run: |
@@ -58,4 +63,4 @@ jobs:
             sleep 1
           done
           curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null || { cat /tmp/catprep-test-server.log; exit 1; }
-          npm run test:e2e -- e2e/attempt-ownership.spec.ts
+          npm run test:e2e
