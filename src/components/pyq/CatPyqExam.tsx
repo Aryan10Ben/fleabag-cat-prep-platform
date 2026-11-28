@@ -36,6 +36,8 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
   const [calcInput, setCalcInput] = useState("");
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const submissionKeyRef = useRef<string | null>(null);
+  const submittingRef = useRef(false);
   const persistRef = useRef<NodeJS.Timeout | null>(null);
 
   const sectionQuestions: Question[] =
@@ -174,7 +176,9 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
   };
 
   const handleSubmit = async () => {
-    if (submitting) return;
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    submissionKeyRef.current ??= crypto.randomUUID();
     setSubmitting(true);
     const totalTime = CAT_SECTIONS.reduce(
       (s, sec) => s + SECTION_META[sec].duration * 60 - sectionTimers[sec],
@@ -183,7 +187,7 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
     try {
       const res = await fetch(`/api/pyq/papers/${paperId}/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKeyRef.current },
         body: JSON.stringify({
           answers,
           questionTimes,
@@ -196,9 +200,11 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         router.push(`/pyq/${paperId}/analysis/${data.attemptId}`);
       } else {
         alert("Submit failed");
+        submittingRef.current = false;
         setSubmitting(false);
       }
     } catch {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
