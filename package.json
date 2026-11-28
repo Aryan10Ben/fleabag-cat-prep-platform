@@ -21,6 +21,7 @@
     "db:seed": "prisma db seed",
     "db:up": "docker compose up -d",
     "postinstall": "node scripts/prepare-prisma.js && prisma generate",
+    "test:unit": "tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui"
   },
