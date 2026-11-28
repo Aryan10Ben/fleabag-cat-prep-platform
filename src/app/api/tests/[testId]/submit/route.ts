@@ -4,6 +4,7 @@ import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { attemptIdForSubmission, isSubmissionKey } from "@/lib/submission-key";
 import { parseMockSubmission } from "@/lib/exam-validation";
+import { evaluateMockTita } from "@/lib/mock-tita";
 
 type AttemptAnswerCreate = {
   questionId: string;
@@ -88,7 +89,7 @@ export async function POST(
     for (const q of testQuestions) {
       const submitted = answers.find((a) => a.questionId === q.id);
       
-      if (!submitted || (!submitted.selectedOptionId && !submitted.titaAnswer)) {
+      if (!submitted || (q.type === "MCQ" ? !submitted.selectedOptionId : !submitted.titaAnswer?.trim())) {
         unattemptedCount++;
         answersToCreate.push({
           questionId: q.id,
@@ -114,14 +115,8 @@ export async function POST(
           score -= 1; // Negative marking for MCQs
         }
       } else {
-        // TITA Type in the Answer
-        // Match string exactly or case-insensitive
         const correctOpt = q.options.find((o) => o.isCorrect);
-        // Sometimes TITA options have single correct content
-        const cleanCorrect = correctOpt?.content.trim().toLowerCase() || q.solution.toLowerCase();
-        const cleanSub = (submitted.titaAnswer || "").trim().toLowerCase();
-        
-        isCorrect = cleanCorrect.includes(cleanSub) || cleanSub.includes(cleanCorrect);
+        isCorrect = evaluateMockTita(submitted.titaAnswer, correctOpt?.content, q.solution);
 
         if (isCorrect) {
           correctCount++;
