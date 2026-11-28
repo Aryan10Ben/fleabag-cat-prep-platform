@@ -21,10 +21,10 @@ export function evaluateAnswer(input: AnswerInput): boolean {
     return input.selectedOptionId === input.correctOptionId;
   }
 
-  const clean = (s: string) => s.trim().toLowerCase().replace(/\s+/g, "");
+  const clean = (s: string) => s.trim().toLowerCase();
   const sub = clean(input.titaAnswer || "");
   const cor = clean(input.correctTita || "");
-  return sub === cor || cor.includes(sub) || sub.includes(cor);
+  return sub.length > 0 && cor.length > 0 && sub === cor;
 }
 
 export function scoreSection(
