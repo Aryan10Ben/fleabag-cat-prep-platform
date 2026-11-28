@@ -80,3 +80,60 @@ test("mock and PYQ results enforce attempt ownership", async ({ playwright }) =>
     }
   }
 });
+
+test("exam submissions validate input and return the same attempt for repeated keys", async ({ playwright }) => {
+  test.skip(!isolated, "Requires disposable localhost database");
+  const prisma = new PrismaClient();
+  const unique = randomUUID();
+  const email = `submit-${unique}@example.test`;
+  const password = randomUUID();
+  const testId = `submit-test-${unique}`;
+  const paperId = `submit-paper-${unique}`;
+  const questionId = `submit-question-${unique}`;
+  const optionId = `submit-option-${unique}`;
+  let userId: string | undefined;
+  let context: APIRequestContext | undefined;
+  try {
+    const owner = await prisma.user.create({ data: { email, password: await bcrypt.hash(password, 10) } });
+    userId = owner.id;
+    await prisma.question.create({ data: { id: questionId, content: "2 + 2?", type: "MCQ", difficulty: "EASY", solution: "4", options: { create: { id: optionId, content: "4", isCorrect: true } } } });
+    await prisma.test.create({ data: { id: testId, name: "Submission fixture", type: "SECTION", category: "QUANT", duration: 1, questions: { create: { questionId, order: 1 } } } });
+    await prisma.catPyqPaper.create({ data: { id: paperId, year: 9998, slot: 1, title: "Submission fixture", sections: { create: { section: "QA", duration: 40, orderIndex: 2, questions: { create: { questionId, order: 1 } } } } } });
+    context = await signIn(playwright.request, email, password);
+    const mockPath = `/api/tests/${testId}/submit`;
+    const pyqPath = `/api/pyq/papers/${paperId}/submit`;
+    const payloads = [
+      { path: mockPath, data: { answers: [{questionId, selectedOptionId:optionId}], timeSpent:5 } },
+      { path: pyqPath, data: { answers: {[questionId]:{section:"QA",selectedOptionId:optionId,titaAnswer:"",visited:true}}, questionTimes:{[questionId]:5}, timeSpent:5 } }
+    ];
+    for (const {path, data} of payloads) {
+      expect((await context.post(path, {data:{...data,timeSpent:-1}})).status()).toBe(400);
+      const headers = {"Idempotency-Key":randomUUID()};
+      const responses = await Promise.all([context.post(path,{data,headers}),context.post(path,{data,headers})]);
+      for (const response of responses) expect(response.status()).toBe(200);
+      const first = await responses[0].json();
+      expect((await responses[1].json()).attemptId).toBe(first.attemptId);
+      expect((await prisma.attempt.findUnique({where:{id:first.attemptId}}))?.score).toBe(3);
+      const retake = await context.post(path,{data,headers:{"Idempotency-Key":randomUUID()}});
+      expect(retake.status()).toBe(200);
+      expect((await retake.json()).attemptId).not.toBe(first.attemptId);
+    }
+    expect(await prisma.attempt.count({where:{userId}})).toBe(4);
+    expect((await prisma.userAnalytics.findUnique({where:{userId}}))?.pyqMocksTaken).toBe(2);
+  } finally {
+    try {
+      if (userId) {
+        await prisma.attempt.deleteMany({where:{userId}});
+        await prisma.achievement.deleteMany({where:{userId}});
+        await prisma.dailyGoalProgress.deleteMany({where:{userId}});
+        await prisma.user.delete({where:{id:userId}});
+      }
+      await prisma.catPyqPaper.deleteMany({where:{id:paperId}});
+      await prisma.test.deleteMany({where:{id:testId}});
+      await prisma.question.deleteMany({where:{id:questionId}});
+    } finally {
+      await context?.dispose();
+      await prisma.$disconnect();
+    }
+  }
+});
