@@ -54,6 +54,8 @@ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
       }finally{
         try{
           await context.setOffline(false);
+          // Stop browser requests (including dashboard/navbar polling) before deleting fixtures.
+          await context.close();
           if(userId){await prisma.attempt.deleteMany({where:{userId}});await prisma.achievement.deleteMany({where:{userId}});await prisma.dailyGoalProgress.deleteMany({where:{userId}});await prisma.userProgress.deleteMany({where:{userId}});await prisma.bookmark.deleteMany({where:{userId}});await prisma.user.delete({where:{id:userId}});}
           await prisma.catPyqPaper.deleteMany({where:{id:paperId}});await prisma.test.deleteMany({where:{id:testId}});await prisma.question.deleteMany({where:{id:questionId}});
         }finally{await prisma.$disconnect();}
