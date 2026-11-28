@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useStudyProgress } from "@/hooks/useStudyProgress";
 import { CircularProgress } from "@/components/CircularProgress";
 import {
   Calculator,
@@ -20,89 +20,7 @@ import Link from "next/link";
 import SectionTestsPanel from "@/components/SectionTestsPanel";
 
 export default function QuantPage() {
-  const [topics, setTopics] = useState<any[]>([]);
-  const [progressMap, setProgressMap] = useState<Record<string, any>>({});
-  const [quantProgress, setQuantProgress] = useState(0);
-  const [loading, setLoading] = useState(true);
-
-  const fetchQuantData = async () => {
-    try {
-      const res = await fetch("/api/topics?category=QUANT");
-      if (res.ok) {
-        const data = await res.json();
-        setTopics(data.topics);
-        
-        // Map progress by subtopicId
-        const prog: Record<string, any> = {};
-        data.userProgress.forEach((p: any) => {
-          prog[p.subtopicId] = p;
-        });
-        setProgressMap(prog);
-
-        // Calculate overall quant progress
-        const totalItems = data.topics.reduce((acc: number, t: any) => acc + t.subtopics.length * 4, 0);
-        let completedItems = 0;
-        data.topics.forEach((t: any) => {
-          t.subtopics.forEach((s: any) => {
-            const row = prog[s.id];
-            if (row) {
-              if (row.formulaSheetRead) completedItems++;
-              if (row.practiceQuestionsCompleted) completedItems++;
-              if (row.topicTestCompleted) completedItems++;
-              if (row.revisionDone) completedItems++;
-            }
-          });
-        });
-        setQuantProgress(totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0);
-      }
-    } catch (err) {
-      console.error("Failed to load Quant topics:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchQuantData();
-  }, []);
-
-  const toggleCheck = async (subtopicId: string, field: string) => {
-    const currentRow = progressMap[subtopicId] || {
-      formulaSheetRead: false,
-      practiceQuestionsCompleted: false,
-      topicTestCompleted: false,
-      revisionDone: false,
-    };
-    const newValue = !currentRow[field];
-
-    // Optimistic UI Update
-    const updatedRow = { ...currentRow, [field]: newValue };
-    setProgressMap((prev) => ({ ...prev, [subtopicId]: updatedRow }));
-
-    try {
-      const res = await fetch("/api/user/progress", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subtopicId,
-          field,
-          value: newValue,
-        }),
-      });
-
-      if (!res.ok) {
-        // Rollback
-        setProgressMap((prev) => ({ ...prev, [subtopicId]: currentRow }));
-      } else {
-        // Re-calculate Quant progress
-        fetchQuantData();
-      }
-    } catch (err) {
-      console.error("Failed to toggle check:", err);
-      // Rollback
-      setProgressMap((prev) => ({ ...prev, [subtopicId]: currentRow }));
-    }
-  };
+  const { topics, progressMap, percentage: quantProgress, loading, toggleCheck } = useStudyProgress("QUANT");
 
   if (loading) {
     return (
@@ -151,7 +69,7 @@ export default function QuantPage() {
 
             {/* Subtopics table/rows */}
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {topic.subtopics.map((sub: any) => {
+              {topic.subtopics.map((sub) => {
                 const progress = progressMap[sub.id] || {
                   formulaSheetRead: false,
                   practiceQuestionsCompleted: false,

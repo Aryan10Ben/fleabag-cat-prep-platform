@@ -1,16 +1,22 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { attemptIdForSubmission, isSubmissionKey } from "@/lib/submission-key";
+import type { Prisma } from "@prisma/client";
+import { parsePyqSubmission } from "@/lib/exam-validation";
+import { sessionSubmissionKey } from "@/lib/pyq/checkpoint";
 import { resolveUserId } from "@/lib/pyq/auth";
 import { evaluateAnswer, scoreSection, estimatePercentile } from "@/lib/pyq/scoring";
 import type { CatSection } from "@/lib/pyq/constants";
 
 async function updateUserAnalytics(
+  tx: Prisma.TransactionClient,
   userId: string,
   score: number,
   percentile: number,
   sectionScores: { section: string; accuracy: number }[]
 ) {
-  const existing = await prisma.userAnalytics.findUnique({ where: { userId } });
+  const existing = await tx.userAnalytics.findUnique({ where: { userId } });
   const testsTaken = (existing?.testsTaken ?? 0) + 1;
   const pyqMocksTaken = (existing?.pyqMocksTaken ?? 0) + 1;
   const bestScore = Math.max(existing?.bestScore ?? 0, score);
@@ -47,7 +53,7 @@ async function updateUserAnalytics(
     monthly.push({ month: monthKey, avgScore: score, count: 1 });
   }
 
-  await prisma.userAnalytics.upsert({
+  await tx.userAnalytics.upsert({
     where: { userId },
     create: {
       userId,
@@ -79,6 +85,13 @@ async function updateUserAnalytics(
 
 export async function POST(
   req: NextRequest,
+  context: { params: Promise<{ paperId: string }> }
+) {
+  return observeApi("/api/pyq/papers/[paperId]/submit", "POST", () => handlePOST(req, context));
+}
+
+async function handlePOST(
+  req: NextRequest,
   { params }: { params: Promise<{ paperId: string }> }
 ) {
   try {
@@ -86,31 +99,30 @@ export async function POST(
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { checkRateLimit, getClientIp, RATE_LIMITS } = await import("@/lib/rate-limit");
-    const rateCheck = checkRateLimit(`${getClientIp(req)}:${userId}`, RATE_LIMITS.submit);
+    const rateCheck = await checkRateLimit(`${getClientIp(req)}:${userId}`, RATE_LIMITS.submit);
     if (!rateCheck.ok) {
       return NextResponse.json(
-        { error: `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
-        { status: 429 }
+        { error: rateCheck.unavailable ? "Submission temporarily unavailable. Please retry." : `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
+        { status: rateCheck.unavailable ? 503 : 429, headers: { "Retry-After": String(rateCheck.retryAfterSeconds) } }
       );
     }
 
     const { paperId } = await params;
-    const body = await req.json();
-    const { answers, questionTimes, timeSpent, sessionId } = body as {
-      answers: Record<
-        string,
-        {
-          selectedOptionId: string | null;
-          titaAnswer: string;
-          isMarkedReview: boolean;
-          visited: boolean;
-          section: CatSection;
-        }
-      >;
-      questionTimes: Record<string, number>;
-      timeSpent: number;
-      sessionId?: string;
-    };
+    const raw: unknown = await req.json().catch(() => null);
+    const parsed = parsePyqSubmission(raw);
+    if (!parsed) return NextResponse.json({ error: "Invalid submission format" }, { status: 400 });
+    const { answers, questionTimes, timeSpent, sessionId } = parsed;
+    const generation = raw && typeof raw === "object" && "sessionStartedAt" in raw ? raw.sessionStartedAt : undefined;
+    if (generation !== undefined && (!sessionId || typeof generation !== "string" || !Number.isFinite(Date.parse(generation)))) return NextResponse.json({ error: "Invalid session generation" }, { status: 400 });
+    const key = typeof generation === "string" && sessionId ? sessionSubmissionKey(sessionId, generation) : req.headers.get("Idempotency-Key");
+    if (key !== null && !isSubmissionKey(key)) {
+      return NextResponse.json({ error: "Invalid submission key" }, { status: 400 });
+    }
+    const retryId = key ? attemptIdForSubmission(userId, "pyq", paperId, key) : undefined;
+    if (retryId) {
+      const existing = await prisma.attempt.findFirst({ where: { id: retryId, userId, catPyqPaperId: paperId }, select: { id: true } });
+      if (existing) return NextResponse.json({ success: true, attemptId: existing.id });
+    }
 
     const paper = await prisma.catPyqPaper.findUnique({
       where: { id: paperId },
@@ -127,6 +139,16 @@ export async function POST(
     });
 
     if (!paper) return NextResponse.json({ error: "Paper not found" }, { status: 404 });
+
+    if (sessionId && !(await prisma.examSession.findFirst({ where: { id: sessionId, userId, paperId }, select: { id: true } }))) {
+      return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    }
+
+    if (typeof generation === "string" && !(await prisma.examSession.findFirst({where:{id:sessionId,userId,paperId,startedAt:new Date(generation),completed:false},select:{id:true}}))) {
+      const existing=retryId?await prisma.attempt.findFirst({where:{id:retryId,userId,catPyqPaperId:paperId},select:{id:true}}):null;
+      if(existing)return NextResponse.json({success:true,attemptId:existing.id});
+      return NextResponse.json({error:"Session changed or completed"},{status:409});
+    }
 
     const allQuestions = paper.sections.flatMap((sec) =>
       sec.questions.map((pq) => ({
@@ -203,64 +225,82 @@ export async function POST(
     const attemptedTotal = totalCorrect + totalIncorrect;
     const accuracy = attemptedTotal > 0 ? Math.round((totalCorrect / attemptedTotal) * 100) : 0;
 
-    const attempt = await prisma.attempt.create({
-      data: {
-        userId,
-        catPyqPaperId: paperId,
-        testId: null,
-        score: totalScore,
-        percentile,
-        accuracy,
-        timeSpent: timeSpent ?? 0,
-        correctCount: totalCorrect,
-        incorrectCount: totalIncorrect,
-        unattemptedCount: totalUnattempted,
-        answers: { create: answersToCreate },
-        sectionScores: {
-          create: sectionScoresData.map((s) => ({
-            section: s.section,
-            score: s.score,
-            correctCount: s.correct,
-            incorrectCount: s.incorrect,
-            unattemptedCount: s.unattempted,
-            attemptedCount: s.attempted,
-            accuracy: s.accuracy,
-            timeSpent: Math.round((timeSpent ?? 0) / 3),
-          })),
-        },
-      },
-    });
-
-    if (sessionId) {
-      await prisma.examSession.updateMany({
-        where: { id: sessionId, userId },
-        data: { completed: true },
-      });
-    }
-
-    await updateUserAnalytics(
-      userId,
-      totalScore,
-      percentile,
-      sectionScoresData.map((s) => ({ section: s.section, accuracy: s.accuracy }))
-    );
-
-    const existingPyqAch = await prisma.achievement.findFirst({
-      where: { userId, title: "First PYQ Mock Completed" },
-    });
-    if (!existingPyqAch) {
-      await prisma.achievement.create({
+    const attempt = await prisma.$transaction(async (tx) => {
+      if (typeof generation === "string" && sessionId) {
+        const claimed = await tx.examSession.updateMany({where:{id:sessionId,userId,paperId,startedAt:new Date(generation),completed:false},data:{completed:true}});
+        if (!claimed.count) throw new Error("SESSION_CONFLICT");
+      }
+      const attempt = await tx.attempt.create({
         data: {
+          ...(retryId ? { id: retryId } : {}),
           userId,
-          title: "First PYQ Mock Completed",
-          description: "Completed your first Previous Year CAT full mock.",
+          catPyqPaperId: paperId,
+          testId: null,
+          score: totalScore,
+          percentile,
+          accuracy,
+          timeSpent: timeSpent ?? 0,
+          correctCount: totalCorrect,
+          incorrectCount: totalIncorrect,
+          unattemptedCount: totalUnattempted,
+          answers: { create: answersToCreate },
+          sectionScores: {
+            create: sectionScoresData.map((s) => ({
+              section: s.section,
+              score: s.score,
+              correctCount: s.correct,
+              incorrectCount: s.incorrect,
+              unattemptedCount: s.unattempted,
+              attemptedCount: s.attempted,
+              accuracy: s.accuracy,
+              timeSpent: Math.round((timeSpent ?? 0) / 3),
+            })),
+          },
         },
       });
-    }
+  
+      if (sessionId && generation === undefined) {
+        await tx.examSession.updateMany({
+          where: { id: sessionId, userId, paperId },
+          data: { completed: true },
+        });
+      }
+  
+      await updateUserAnalytics(
+        tx,
+        userId,
+        totalScore,
+        percentile,
+        sectionScoresData.map((s) => ({ section: s.section, accuracy: s.accuracy }))
+      );
+  
+      const existingPyqAch = await tx.achievement.findFirst({
+        where: { userId, title: "First PYQ Mock Completed" },
+      });
+      if (!existingPyqAch) {
+        await tx.achievement.create({
+          data: {
+            userId,
+            title: "First PYQ Mock Completed",
+            description: "Completed your first Previous Year CAT full mock.",
+          },
+        });
+      }
+      return attempt;
+    }).catch(async (error: unknown) => {
+      // A simultaneous request with the same key may have committed first.
+      // Only return an existing attempt owned by this authenticated user.
+      if (retryId) {
+        const existing = await prisma.attempt.findFirst({ where: { id: retryId, userId, catPyqPaperId: paperId }, select: { id: true } });
+        if (existing) return existing;
+      }
+      throw error;
+    });
 
     return NextResponse.json({ success: true, attemptId: attempt.id });
   } catch (error: unknown) {
-    console.error("PYQ submit error:", error);
+    if (error instanceof Error && error.message === "SESSION_CONFLICT") return NextResponse.json({error:"Session changed or completed"},{status:409});
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }

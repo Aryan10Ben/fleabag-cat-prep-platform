@@ -1,56 +1,62 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth-utils";
-import { getErrorMessage } from "@/lib/errors";
+import { objectBody } from "@/lib/request-validation";
+import { parseQuestion, parseBulkQuestions } from "@/lib/question-import-validation";
 import { prisma } from "@/lib/prisma";
-import type { BulkQuestionInput, QuestionOptionInput } from "@/types/api";
 
 export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
   try {
-    const body = await req.json();
+    const body = objectBody(await req.json().catch(() => null));
+    if (!body) return NextResponse.json({ error: "Invalid question payload" }, { status: 400 });
 
-    if (body.bulk && Array.isArray(body.questions)) {
-      const createdQuestions = [];
-      for (const q of body.questions as BulkQuestionInput[]) {
-        const { content, options, solution, subtopicName, difficulty, type } = q;
+    if (body.bulk === true) {
+      const questions = parseBulkQuestions(body.questions);
+      if (!questions) return NextResponse.json({ error: "Invalid bulk questions" }, { status: 400 });
+      const createdQuestions = await prisma.$transaction(async (tx) => {
+        const rows = [];
+        for (const q of questions) {
+          const { content, options, solution, subtopicName, difficulty, type } = q;
 
-        let subtopic = await prisma.subtopic.findFirst({
-          where: { name: subtopicName },
-        });
+          let subtopic = await tx.subtopic.findFirst({
+            where: { name: subtopicName },
+          });
 
-        if (!subtopic) {
-          subtopic = await prisma.subtopic.findFirst();
-        }
+          if (!subtopic) {
+            subtopic = await tx.subtopic.findFirst();
+          }
 
-        const created = await prisma.question.create({
-          data: {
-            content,
-            type: type || "MCQ",
-            difficulty: difficulty || "MEDIUM",
-            subtopicId: subtopic?.id || null,
-            solution,
-            options: {
-              create: options.map((opt: QuestionOptionInput) => ({
-                content: opt.content,
-                isCorrect: opt.isCorrect,
-              })),
+          const created = await tx.question.create({
+            data: {
+              content,
+              type: type || "MCQ",
+              difficulty: difficulty || "MEDIUM",
+              subtopicId: subtopic?.id || null,
+              solution,
+              options: {
+                create: options.map((opt) => ({
+                  content: opt.content,
+                  isCorrect: opt.isCorrect,
+                })),
+              },
             },
-          },
-        });
-        createdQuestions.push(created);
-      }
+          });
+          rows.push(created);
+        }
+        return rows;
+      }, { timeout: 30000 });
 
       return NextResponse.json({ success: true, count: createdQuestions.length });
     }
 
-    const { content, options, solution, subtopicId, difficulty, type } = body;
-
-    if (!content || !solution || !subtopicId || !difficulty) {
+    const question = parseQuestion(body);
+    if (!question || !question.subtopicId) {
       return NextResponse.json({ error: "Missing required question parameters" }, { status: 400 });
     }
 
+    const { content, options, solution, subtopicId, difficulty, type } = question;
     const createdQuestion = await prisma.question.create({
       data: {
         content,
@@ -59,7 +65,7 @@ export async function POST(req: NextRequest) {
         subtopicId,
         solution,
         options: {
-          create: (options as QuestionOptionInput[]).map((opt) => ({
+          create: options.map((opt) => ({
             content: opt.content,
             isCorrect: opt.isCorrect,
           })),

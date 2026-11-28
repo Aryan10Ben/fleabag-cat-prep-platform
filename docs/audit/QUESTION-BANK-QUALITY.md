@@ -1,0 +1,9 @@
+# Question bank quality — fresh seed corrections
+
+The prior CI audit on synthetic seed data counted 5,088 questions, 390 missing/ambiguous TITA keys, 354 duplicate groups and 4,698 questions in duplicate groups. These are not production counts or proof of answer correctness.
+
+The original Quant population generator used an arbitrary total increase and an unrelated answer; its speed question omitted the actual time difference between journeys. This batch replaces those templates with mathematically consistent arithmetic fixtures and uses deterministic parameters per subtopic and question index. Series answers are calculated directly. Quant TITA fixtures now store one explicit numeric answer option. The admin rule-based quadratic generator stores its independently checked key (12). Unit tests independently check the stated population equations, journey-time difference, and series sums over generated parameters.
+
+New synthetic seed labels no longer claim that generated questions and sectional tests are historical PYQs; paper titles identify synthetic practice. IDs, mappings, counts and schema remain unchanged. No production data is edited and no seed is run on an existing database. These are basic arithmetic fixtures, not a validated CAT curriculum or a complete topic-specific question bank. Verbal and LRDI placeholders remain structurally/educationally unverified, including missing TITA keys. Do not manufacture keys for these questions. The generic duplicate audit is text-only and needs context-sensitive manual review.
+
+Follow-up: author genuine topic-specific questions, independently review passages and sets, establish legal provenance for historical papers, and plan an approved versioned migration for existing data without altering historical scores. Rollback: revert this batch; do not reseed production. Compare the structural audit in the new disposable CI run with the baseline; do not claim all issues resolved.

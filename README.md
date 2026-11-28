@@ -27,7 +27,7 @@ CATPrep helps MBA aspirants prepare systematically by combining structured topic
 
 - **Full Mock Tests** — Timed CAT simulations with scoring and percentile estimates
 - **Quant / VARC / LRDI** — Topic-wise subtopics, formula sheets, practice, and tests
-- **Previous Year CAT Papers** — Slot-wise PYQ mocks (2020–2025) with CAT-style exam UI
+- **CAT-style previous-year paper simulations** — Slot-wise simulations (2020–2025); seeded questions are synthetic placeholders, not verified official papers
 - **Progress Tracking** — Subtopic checklists and completion states
 - **Performance Analytics** — Section strengths, trends, and attempt history
 - **Dashboard** — Daily goals, streaks, and quick navigation
@@ -87,19 +87,14 @@ Open [http://localhost:3000](http://localhost:3000).
 | Variable | Production value |
 |----------|------------------|
 | `DATABASE_URL` | Neon **pooled** connection string + `?sslmode=require` |
+| `DIRECT_URL` | Direct PostgreSQL connection for schema tooling, when generated schema requires it |
 | `NEXTAUTH_SECRET` | `openssl rand -base64 32` |
 | `NEXTAUTH_URL` | `https://fleabag1-cat-prep-platform.vercel.app` |
 | `SEED_DEMO_USERS` | `false` |
 
-4. **Initialize database** (one-time, from your machine):
+4. **For an existing production database, do not run db:seed or db push.** Use reviewed, tested migrations only when needed, verify backups, and obtain release approval. For a new isolated development database, use the local setup instructions above.
 
-```bash
-export DATABASE_URL="your-neon-pooled-url"
-npx prisma db push
-SEED_DEMO_USERS=false npm run db:seed
-```
-
-5. **Redeploy** after setting `NEXTAUTH_URL` to your live Vercel URL.
+5. Verify preview using synthetic data before explicitly approving production release.
 
 Full guide: [docs/Deployment.md](./docs/Deployment.md)
 
@@ -108,6 +103,13 @@ Full guide: [docs/Deployment.md](./docs/Deployment.md)
 - [Installation](./docs/Installation.md) — Local development
 - [Deployment](./docs/Deployment.md) — Vercel + Neon production setup
 - [Architecture](./docs/Architecture.md) — System design
+- [Engineering audit](./docs/Engineering-Audit.md) — Code review and improvement plan
+- [Interview guide](./docs/Interview-Guide.md) — 50 technical questions and answers
+- [Database design](./docs/Database-Design.md) — ER diagram and constraints
+- [API reference](./docs/API-Reference.md) — Routes and authorization
+- [Testing guide](./docs/Testing-Guide.md) — Isolated regression checks
+- [Rollback guide](./docs/Rollback-Guide.md) — Safe release and recovery
+- [Dependency audit](./docs/audit/DEPENDENCY-AUDIT.md) — Verified upgrade candidate
 - [Changelog](./CHANGELOG.md) — Release history
 
 ## Scripts
@@ -120,6 +122,7 @@ Full guide: [docs/Deployment.md](./docs/Deployment.md)
 | `npm run db:up` | Start local Postgres (Docker) |
 | `npm run db:push` | Push Prisma schema |
 | `npm run db:seed` | Seed questions & optional demo users |
+| `npm run test:unit` | Scoring and exam response unit tests |
 | `npm run test:e2e` | Playwright E2E tests |
 
 ## Contributing

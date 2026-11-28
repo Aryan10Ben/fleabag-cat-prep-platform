@@ -42,11 +42,12 @@ Use the **Deploy with Vercel** button in the [README](https://github.com/Aryan10
 
 1. Go to [vercel.com/new](https://vercel.com/new)
 2. Import **Aryan10Ben/fleabag-cat-prep-platform**
-3. Add environment variables (Production + Preview):
+3. Add separate environment variables for Production and Preview (use separate databases and authentication secrets):
 
 | Variable | Value | Notes |
 |----------|-------|-------|
 | `DATABASE_URL` | Neon pooled connection string | Required |
+| `DIRECT_URL` | Direct PostgreSQL URL | Required by prepared Prisma schema where applicable |
 | `NEXTAUTH_SECRET` | Random 32+ char secret | `openssl rand -base64 32` |
 | `NEXTAUTH_URL` | `https://fleabag1-cat-prep-platform.vercel.app` | Production URL |
 | `SEED_DEMO_USERS` | `false` | **Do not** seed demo passwords in production |
@@ -69,43 +70,9 @@ vercel --prod
 
 ---
 
-## Step 3 — Initialize the production database (one-time)
+## Step 3 — Database safety
 
-Vercel builds do **not** run migrations automatically. From your machine:
-
-```bash
-# Clone and install
-git clone https://github.com/Aryan10Ben/fleabag-cat-prep-platform.git
-cd fleabag-cat-prep-platform
-npm install
-
-# Point at production Neon database
-export DATABASE_URL="postgresql://..."   # Neon pooled URL
-export SEED_DEMO_USERS=false             # no demo accounts in prod
-
-# Push schema + seed question bank
-npx prisma db push
-npm run db:seed
-```
-
-Or use the helper script:
-
-```bash
-chmod +x scripts/setup-production-db.sh
-DATABASE_URL="postgresql://..." SEED_DEMO_USERS=false ./scripts/setup-production-db.sh
-```
-
-> **Warning:** `db:seed` clears all existing data. Run only on a fresh database.
-
-### Create your own admin user (production)
-
-After seeding without demo users, register via SQL or add a user script. Quickest path for a fresh deploy with demo content for testing:
-
-```bash
-SEED_DEMO_USERS=true npm run db:seed   # only on empty DB, then change passwords
-```
-
-For a public demo, consider a read-only demo account with a strong unique password.
+For an existing production database, never run the seed or schema-push helper as an update. Seed scripts are destructive. Schema changes require reviewed migration files, a verified backup, a restoration rehearsal in isolation and explicit release approval. Configure distinct preview data. A new empty development database can be initialized using docs/Installation.md. For an initial production database, prepare an approved non-destructive initialization process and a secure admin account; never use demo passwords. See [Rollback guide](Rollback-Guide.md).
 
 ---
 
@@ -159,11 +126,11 @@ See [`.env.example`](../.env.example) for local vs production values.
 | Build fails on Prisma | Ensure `postinstall` runs (`prisma generate`). Check `DATABASE_URL` is set in Vercel. |
 | `Environment variable not found: DATABASE_URL` | Add `DATABASE_URL` in Vercel env vars, redeploy. |
 | Login redirects loop | `NEXTAUTH_URL` must match live URL exactly. |
-| Empty dashboard / 401 | Run `prisma db push` + `db:seed` against production DB. |
+| Empty dashboard / 401 | Inspect auth and database configuration; do not reset or seed an existing database. |
 | Connection pool timeout | Use Neon **pooled** connection string, not direct. |
 
 ---
 
 ## Rollback
 
-Vercel → **Deployments** → select a previous deployment → **Promote to Production**.
+Follow [Rollback guide](Rollback-Guide.md); confirm schema compatibility and obtain explicit approval before restoring a verified deployment.

@@ -2,6 +2,11 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { MOCK_SECTIONS, restoreMockCheckpoint, type MockSection } from "@/lib/mock-checkpoint";
+import { evaluateCalculator } from "@/lib/calculator";
+import QuestionPanel from "./exam/QuestionPanel";
+import type { MockAnswerState as AnswerState, MockQuestion, MockTestDetails } from "@/types/exam";
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,12 +17,6 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-type AnswerState = {
-  selectedOptionId: string | null;
-  titaAnswer: string;
-  isMarkedReview: boolean;
-  visited: boolean;
-};
 
 interface TestSimulatorProps {
   testId: string;
@@ -31,8 +30,10 @@ const SECTION_LABELS: Record<string, string> = {
 
 export default function TestSimulator({ testId }: TestSimulatorProps) {
   const router = useRouter();
-  const [questions, setQuestions] = useState<any[]>([]);
-  const [testDetails, setTestDetails] = useState<any>(null);
+  const { data: session, status: authStatus } = useSession();
+  const storageKey = session?.user?.id ? `catprep:mock:${session.user.id}:${testId}` : null;
+  const [questions, setQuestions] = useState<MockQuestion[]>([]);
+  const [testDetails, setTestDetails] = useState<MockTestDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [started, setStarted] = useState(false);
@@ -43,11 +44,14 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const submittingRef = useRef(false);
+  const submissionKeyRef = useRef<string | null>(null);
+  const expiryHandled = useRef<string | null>(null);
+  const restoredRef = useRef(false);
 
   // FULL Mock State
   const [isFullMock, setIsFullMock] = useState(false);
-  const FULL_SECTIONS = ["VARC", "LRDI", "QUANT"] as const;
-  type FullSection = typeof FULL_SECTIONS[number];
+  const FULL_SECTIONS = MOCK_SECTIONS;
+  type FullSection = MockSection;
   const [sectionIndex, setSectionIndex] = useState(0);
   const [currentSection, setCurrentSection] = useState<FullSection>("VARC");
   const [lockedSections, setLockedSections] = useState<Set<FullSection>>(new Set());
@@ -59,6 +63,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   const [showSectionWarning, setShowSectionWarning] = useState<FullSection | null>(null);
 
   useEffect(() => {
+    if (authStatus === "loading") return;
     const fetchTestData = async () => {
       try {
         const tRes = await fetch(`/api/tests/${testId}`);
@@ -77,10 +82,10 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
 
         const qRes = await fetch(`/api/questions?testId=${testId}`);
         if (qRes.ok) {
-          const qData = await qRes.json();
+          const qData: { questions?: MockQuestion[] } = await qRes.json();
           setQuestions(qData.questions || []);
           const initialAnswers: Record<string, AnswerState> = {};
-          (qData.questions || []).forEach((q: any, idx: number) => {
+          (qData.questions || []).forEach((q, idx) => {
             initialAnswers[q.id] = {
               selectedOptionId: null,
               titaAnswer: "",
@@ -89,6 +94,20 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
             };
           });
           setAnswers(initialAnswers);
+          if (storageKey && !restoredRef.current) {
+            restoredRef.current = true;
+            let saved = null;
+            try { saved = restoreMockCheckpoint(sessionStorage.getItem(storageKey), Object.keys(initialAnswers), testObj.duration * 60, testObj.category === "FULL"); } catch {}
+            if (saved) {
+              submissionKeyRef.current = saved.key;
+              setAnswers(saved.answers); setSecondsLeft(saved.secondsLeft); setSectionTimers(saved.sectionTimers);
+              setSectionIndex(saved.sectionIndex); setCurrentSection(FULL_SECTIONS[saved.sectionIndex]);
+              setLockedSections(new Set(FULL_SECTIONS.slice(0,saved.sectionIndex)));
+              const length=(qData.questions||[]).filter(q=>testObj.category!=="FULL"||q.subtopic?.topic?.category===FULL_SECTIONS[saved.sectionIndex]).length;
+              setCurrentIndex(Math.min(saved.currentIndex, Math.max(0,length-1)));
+              setShowSectionWarning(saved.warning); setStarted(true);
+            }
+          }
         }
       } catch (err) {
         console.error(err);
@@ -97,7 +116,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
       }
     };
     fetchTestData();
-  }, [testId]);
+  }, [testId, authStatus, storageKey, FULL_SECTIONS]);
 
   const activeQuestions = isFullMock
     ? questions.filter((q) => {
@@ -129,6 +148,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current || questions.length === 0) return;
     submittingRef.current = true;
+    submissionKeyRef.current ??= crypto.randomUUID();
     setSubmitting(true);
     if (timerRef.current) clearInterval(timerRef.current);
 
@@ -150,12 +170,13 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
     try {
       const res = await fetch(`/api/tests/${testId}/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKeyRef.current },
         body: JSON.stringify({ answers: submissionAnswers, timeSpent }),
       });
 
       if (res.ok) {
         const result = await res.json();
+        try { if (storageKey) sessionStorage.removeItem(storageKey); } catch {}
         router.push(`/mock-tests/result/${result.attemptId}`);
       } else {
         alert("Failed to submit test. Please try again.");
@@ -168,39 +189,42 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [answers, questions, router, secondsLeft, testDetails, testId]);
+  }, [answers, questions, router, secondsLeft, testDetails, testId, isFullMock, sectionTimers, storageKey, FULL_SECTIONS]);
 
   useEffect(() => {
-    if (!started || questions.length === 0) return;
-    timerRef.current = setInterval(() => {
-      if (isFullMock) {
-        setSectionTimers((prev) => {
-          const sec = currentSection;
-          if (prev[sec] <= 1) {
-            handleSectionTimeUp();
-            return { ...prev, [sec]: 0 };
-          }
-          return { ...prev, [sec]: prev[sec] - 1 };
-        });
-      } else {
-        setSecondsLeft((prev) => {
-          if (prev <= 1) {
-            clearInterval(timerRef.current!);
-            handleSubmit();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }
-    }, 1000);
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [started, questions.length, isFullMock, currentSection, handleSubmit, handleSectionTimeUp]);
+    if (!started || !storageKey || !submissionKeyRef.current || submitting) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({key:submissionKeyRef.current,savedAt:Date.now(),secondsLeft,sectionTimers,sectionIndex,currentIndex,answers,warning:showSectionWarning}));
+    } catch { /* Local recovery unavailable; keep the current attempt usable. */ }
+  }, [started,storageKey,secondsLeft,sectionTimers,sectionIndex,currentIndex,answers,showSectionWarning,submitting]);
+
+  useEffect(() => {
+    if (!started || submitting || showSectionWarning || questions.length === 0) return;
+    let lastTick=performance.now();
+    timerRef.current=setInterval(()=>{
+      const now=performance.now(), elapsed=Math.floor((now-lastTick)/1000);
+      if(elapsed<1)return;
+      lastTick+=elapsed*1000;
+      if(isFullMock)setSectionTimers(prev=>({...prev,[currentSection]:Math.max(0,prev[currentSection]-elapsed)}));
+      else setSecondsLeft(prev=>Math.max(0,prev-elapsed));
+    },250);
+    return ()=>{if(timerRef.current)clearInterval(timerRef.current);};
+  },[started,submitting,showSectionWarning,questions.length,isFullMock,currentSection]);
+
+  useEffect(()=>{
+    if(!started||submitting||showSectionWarning||questions.length===0)return;
+    const key=isFullMock?currentSection:"single";
+    const remaining=isFullMock?sectionTimers[currentSection]:secondsLeft;
+    if(remaining>0||expiryHandled.current===key)return;
+    expiryHandled.current=key;
+    if(isFullMock)handleSectionTimeUp();else void handleSubmit();
+  },[started,submitting,showSectionWarning,questions.length,isFullMock,currentSection,sectionTimers,secondsLeft,handleSectionTimeUp,handleSubmit]);
 
   const handleVisitQuestion = (index: number) => {
+    const question = activeQuestions[index];
+    if (!question || !Number.isInteger(index) || index < 0) return;
     setCurrentIndex(index);
-    const qId = activeQuestions[index].id;
+    const qId = question.id;
     setAnswers((prev) => ({
       ...prev,
       [qId]: { ...prev[qId], visited: true },
@@ -217,8 +241,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
     if (char === "C") setCalcInput("");
     else if (char === "=") {
       try {
-        const cleanExp = calcInput.replace(/[^0-9+\-*/.]/g, "");
-        const result = Function(`"use strict"; return (${cleanExp})`)();
+        const result = evaluateCalculator(calcInput);
         setCalcInput(String(result));
       } catch {
         setCalcInput("Error");
@@ -299,7 +322,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
           </div>
 
           <button
-            onClick={() => setStarted(true)}
+            onClick={() => { submissionKeyRef.current ??= crypto.randomUUID(); setStarted(true); }}
             className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
           >
             <Play className="h-4 w-4 fill-white" /> I am ready — Start Test
@@ -493,7 +516,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
                     ...prev,
                     [qId]: { ...prev[qId], isMarkedReview: true },
                   }));
-                  if (currentIndex < questions.length - 1) handleVisitQuestion(currentIndex + 1);
+                  if (currentIndex < activeQuestions.length - 1) handleVisitQuestion(currentIndex + 1);
                 }}
               />
             </div>
@@ -528,7 +551,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
                     ...prev,
                     [qId]: { ...prev[qId], isMarkedReview: true },
                   }));
-                  if (currentIndex < questions.length - 1) handleVisitQuestion(currentIndex + 1);
+                  if (currentIndex < activeQuestions.length - 1) handleVisitQuestion(currentIndex + 1);
                 }}
               />
             </div>
@@ -632,91 +655,6 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function QuestionPanel({
-  currentIndex,
-  currentQuestion,
-  qState,
-  large,
-  onSelectOption,
-  onTita,
-  onClear,
-  onMarkReview,
-}: {
-  currentIndex: number;
-  currentQuestion: any;
-  qState: AnswerState;
-  large?: boolean;
-  onSelectOption: (id: string) => void;
-  onTita: (val: string) => void;
-  onClear: () => void;
-  onMarkReview: () => void;
-}) {
-  return (
-    <div className={`flex flex-col justify-between h-full ${large ? "" : "rounded-lg border bg-white p-5 shadow-sm"}`}>
-      <div className="space-y-4">
-        <div className="flex items-center gap-2">
-          <span className="text-xs tracking-wide font-bold text-slate-400 uppercase">Question {currentIndex + 1}</span>
-          <span
-            className={`text-xs tracking-wide font-bold px-2 py-0.5 rounded uppercase ${
-              currentQuestion.difficulty === "EASY"
-                ? "bg-emerald-100 text-emerald-700"
-                : currentQuestion.difficulty === "MEDIUM"
-                ? "bg-indigo-100 text-blue-700"
-                : "bg-red-100 text-red-700"
-            }`}
-          >
-            {currentQuestion.difficulty}
-          </span>
-          {currentQuestion.type === "TITA" && (
-            <span className="text-xs tracking-wide font-bold px-2 py-0.5 rounded uppercase bg-amber-100 text-amber-700">
-              TITA
-            </span>
-          )}
-        </div>
-        <h3 className={`font-semibold leading-relaxed ${large ? "text-lg" : "text-sm"}`}>
-          {currentQuestion.content}
-        </h3>
-        <div className="space-y-2 pt-2">
-          {currentQuestion.type === "MCQ" ? (
-            currentQuestion.options.map((opt: any) => (
-              <button
-                key={opt.id}
-                onClick={() => onSelectOption(opt.id)}
-                className={`w-full p-3 rounded-lg border text-left text-sm transition-all ${
-                  qState.selectedOptionId === opt.id
-                    ? "border-indigo-600 bg-indigo-50 text-blue-800 font-semibold"
-                    : "border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                {opt.content}
-              </button>
-            ))
-          ) : (
-            <input
-              type="text"
-              value={qState.titaAnswer}
-              onChange={(e) => onTita(e.target.value)}
-              placeholder="Enter numerical answer (TITA)"
-              className="w-full max-w-xs px-3 py-2 text-sm border rounded-lg focus:border-indigo-500 focus:outline-none"
-            />
-          )}
-        </div>
-      </div>
-      <div className="flex justify-between items-center pt-4 border-t gap-2 mt-4">
-        <button onClick={onClear} className="px-3 py-1.5 border text-xs tracking-wide font-bold rounded-lg hover:bg-slate-50">
-          Clear Response
-        </button>
-        <button
-          onClick={onMarkReview}
-          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs tracking-wide font-bold rounded-lg"
-        >
-          Mark for Review & Next
-        </button>
-      </div>
     </div>
   );
 }

@@ -1,9 +1,11 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
-import { getErrorMessage } from "@/lib/errors";
 import { checkRateLimit, getClientIp, RATE_LIMITS } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
-import type { SubmitAnswerInput } from "@/types/api";
+import { attemptIdForSubmission, isSubmissionKey } from "@/lib/submission-key";
+import { parseMockSubmission } from "@/lib/exam-validation";
+import { evaluateMockTita } from "@/lib/mock-tita";
 
 type AttemptAnswerCreate = {
   questionId: string;
@@ -22,6 +24,13 @@ function getLocalDateString() {
 
 export async function POST(
   req: NextRequest,
+  context: { params: Promise<{ testId: string }> }
+) {
+  return observeApi("/api/tests/[testId]/submit", "POST", () => handlePOST(req, context));
+}
+
+async function handlePOST(
+  req: NextRequest,
   { params }: { params: Promise<{ testId: string }> }
 ) {
   try {
@@ -29,26 +38,29 @@ export async function POST(
     const auth = await requireAuth();
     if (!auth.ok) return auth.response;
 
-    const rateCheck = checkRateLimit(
+    const rateCheck = await checkRateLimit(
       `${getClientIp(req)}:${auth.userId}`,
       RATE_LIMITS.submit
     );
     if (!rateCheck.ok) {
       return NextResponse.json(
-        { error: `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
-        { status: 429 }
+        { error: rateCheck.unavailable ? "Submission temporarily unavailable. Please retry." : `Rate limit exceeded. Retry in ${rateCheck.retryAfterSeconds}s.` },
+        { status: rateCheck.unavailable ? 503 : 429, headers: { "Retry-After": String(rateCheck.retryAfterSeconds) } }
       );
     }
 
     const userId = auth.userId;
-    const body = await req.json();
-    const { answers, timeSpent } = body as {
-      answers: SubmitAnswerInput[];
-      timeSpent: number;
-    };
-
-    if (!answers || !Array.isArray(answers)) {
-      return NextResponse.json({ error: "Invalid answers format" }, { status: 400 });
+    const parsed = parseMockSubmission(await req.json().catch(() => null));
+    if (!parsed) return NextResponse.json({ error: "Invalid submission format" }, { status: 400 });
+    const { answers, timeSpent } = parsed;
+    const key = req.headers.get("Idempotency-Key");
+    if (key !== null && !isSubmissionKey(key)) {
+      return NextResponse.json({ error: "Invalid submission key" }, { status: 400 });
+    }
+    const retryId = key ? attemptIdForSubmission(userId, "mock", testId, key) : undefined;
+    if (retryId) {
+      const existing = await prisma.attempt.findFirst({ where: { id: retryId, userId, testId: testId }, select: { id: true } });
+      if (existing) return NextResponse.json({ success: true, attemptId: existing.id });
     }
 
     // Fetch test details
@@ -85,7 +97,7 @@ export async function POST(
     for (const q of testQuestions) {
       const submitted = answers.find((a) => a.questionId === q.id);
       
-      if (!submitted || (!submitted.selectedOptionId && !submitted.titaAnswer)) {
+      if (!submitted || (q.type === "MCQ" ? !submitted.selectedOptionId : !submitted.titaAnswer?.trim())) {
         unattemptedCount++;
         answersToCreate.push({
           questionId: q.id,
@@ -111,14 +123,8 @@ export async function POST(
           score -= 1; // Negative marking for MCQs
         }
       } else {
-        // TITA Type in the Answer
-        // Match string exactly or case-insensitive
         const correctOpt = q.options.find((o) => o.isCorrect);
-        // Sometimes TITA options have single correct content
-        const cleanCorrect = correctOpt?.content.trim().toLowerCase() || q.solution.toLowerCase();
-        const cleanSub = (submitted.titaAnswer || "").trim().toLowerCase();
-        
-        isCorrect = cleanCorrect.includes(cleanSub) || cleanSub.includes(cleanCorrect);
+        isCorrect = evaluateMockTita(submitted.titaAnswer, correctOpt?.content, q.solution);
 
         if (isCorrect) {
           correctCount++;
@@ -157,129 +163,141 @@ export async function POST(
     else if (pctScore >= 5) percentile = 75.0;
 
     // Save attempt to database
-    const attempt = await prisma.attempt.create({
-      data: {
-        userId,
-        testId,
-        score,
-        percentile,
-        accuracy,
-        timeSpent,
-        correctCount,
-        incorrectCount,
-        unattemptedCount,
-        answers: {
-          create: answersToCreate,
+    const attempt = await prisma.$transaction(async (tx) => {
+      const attempt = await tx.attempt.create({
+        data: {
+          ...(retryId ? { id: retryId } : {}),
+          userId,
+          testId,
+          score,
+          percentile,
+          accuracy,
+          timeSpent,
+          correctCount,
+          incorrectCount,
+          unattemptedCount,
+          answers: {
+            create: answersToCreate,
+          },
         },
-      },
-    });
-
-    // Update Daily solved targets
-    const attemptedAnswers = answersToCreate.filter(
-      (a) => a.selectedOptionId !== null || (a.titaAnswer !== null && a.titaAnswer !== "")
-    );
-    const questionIds = attemptedAnswers.map((a) => a.questionId);
-    
-    let quantSolvedIncrement = 0;
-    let varcSolvedIncrement = 0;
-    let lrdiSolvedIncrement = 0;
-
-    if (questionIds.length > 0) {
-      const questionsWithCategories = await prisma.question.findMany({
-        where: { id: { in: questionIds } },
-        include: {
-          subtopic: {
-            include: {
-              topic: true,
+      });
+  
+      // Update Daily solved targets
+      const attemptedAnswers = answersToCreate.filter(
+        (a) => a.selectedOptionId !== null || (a.titaAnswer !== null && a.titaAnswer !== "")
+      );
+      const questionIds = attemptedAnswers.map((a) => a.questionId);
+      
+      let quantSolvedIncrement = 0;
+      let varcSolvedIncrement = 0;
+      let lrdiSolvedIncrement = 0;
+  
+      if (questionIds.length > 0) {
+        const questionsWithCategories = await tx.question.findMany({
+          where: { id: { in: questionIds } },
+          include: {
+            subtopic: {
+              include: {
+                topic: true,
+              },
             },
           },
-        },
-      });
-
-      questionsWithCategories.forEach((q) => {
-        const category = q.subtopic?.topic?.category;
-        if (category === "QUANT") quantSolvedIncrement++;
-        else if (category === "VARC") varcSolvedIncrement++;
-        else if (category === "LRDI") lrdiSolvedIncrement++;
-      });
-    }
-
-    if (quantSolvedIncrement === 0 && varcSolvedIncrement === 0 && lrdiSolvedIncrement === 0) {
-      const attemptedCount = attemptedAnswers.length;
-      if (test.category === "QUANT") quantSolvedIncrement = attemptedCount;
-      else if (test.category === "VARC") varcSolvedIncrement = attemptedCount;
-      else if (test.category === "LRDI") lrdiSolvedIncrement = attemptedCount;
-    }
-
-    if (quantSolvedIncrement > 0 || varcSolvedIncrement > 0 || lrdiSolvedIncrement > 0) {
-      const dateStr = getLocalDateString();
-      await prisma.dailyGoalProgress.upsert({
-        where: {
-          userId_date: {
-            userId,
-            date: dateStr,
-          },
-        },
-        update: {
-          quantSolved: { increment: quantSolvedIncrement },
-          varcSolved: { increment: varcSolvedIncrement },
-          lrdiSolved: { increment: lrdiSolvedIncrement },
-        },
-        create: {
-          userId,
-          date: dateStr,
-          quantGoal: 10,
-          varcGoal: 6,
-          lrdiGoal: 4,
-          quantSolved: quantSolvedIncrement,
-          varcSolved: varcSolvedIncrement,
-          lrdiSolved: lrdiSolvedIncrement,
-        },
-      });
-    }
-
-    // Check off Topic Test completion milestone in UserProgress
-    // We can find the subtopicId from one of the questions
-    const sampleQuestion = testQuestions.find((q) => q.subtopicId);
-    if (sampleQuestion?.subtopicId && test.type === "TOPIC") {
-      await prisma.userProgress.upsert({
-        where: {
-          userId_subtopicId: {
-            userId,
-            subtopicId: sampleQuestion.subtopicId,
-          },
-        },
-        update: {
-          topicTestCompleted: true,
-        },
-        create: {
-          userId,
-          subtopicId: sampleQuestion.subtopicId,
-          topicTestCompleted: true,
-        },
-      });
-    }
-
-    // Check achievement triggers
-    // 2. First mock attempted achievement
-    if (test.type === "MOCK") {
-      const existingAch = await prisma.achievement.findFirst({
-        where: { userId, title: "First Mock Attempted" }
-      });
-      if (!existingAch) {
-        await prisma.achievement.create({
-          data: {
-            title: "First Mock Attempted",
-            description: "Submitted your first full-length CAT mock test.",
-            userId
-          }
+        });
+  
+        questionsWithCategories.forEach((q) => {
+          const category = q.subtopic?.topic?.category;
+          if (category === "QUANT") quantSolvedIncrement++;
+          else if (category === "VARC") varcSolvedIncrement++;
+          else if (category === "LRDI") lrdiSolvedIncrement++;
         });
       }
-    }
+  
+      if (quantSolvedIncrement === 0 && varcSolvedIncrement === 0 && lrdiSolvedIncrement === 0) {
+        const attemptedCount = attemptedAnswers.length;
+        if (test.category === "QUANT") quantSolvedIncrement = attemptedCount;
+        else if (test.category === "VARC") varcSolvedIncrement = attemptedCount;
+        else if (test.category === "LRDI") lrdiSolvedIncrement = attemptedCount;
+      }
+  
+      if (quantSolvedIncrement > 0 || varcSolvedIncrement > 0 || lrdiSolvedIncrement > 0) {
+        const dateStr = getLocalDateString();
+        await tx.dailyGoalProgress.upsert({
+          where: {
+            userId_date: {
+              userId,
+              date: dateStr,
+            },
+          },
+          update: {
+            quantSolved: { increment: quantSolvedIncrement },
+            varcSolved: { increment: varcSolvedIncrement },
+            lrdiSolved: { increment: lrdiSolvedIncrement },
+          },
+          create: {
+            userId,
+            date: dateStr,
+            quantGoal: 10,
+            varcGoal: 6,
+            lrdiGoal: 4,
+            quantSolved: quantSolvedIncrement,
+            varcSolved: varcSolvedIncrement,
+            lrdiSolved: lrdiSolvedIncrement,
+          },
+        });
+      }
+  
+      // Check off Topic Test completion milestone in UserProgress
+      // We can find the subtopicId from one of the questions
+      const sampleQuestion = testQuestions.find((q) => q.subtopicId);
+      if (sampleQuestion?.subtopicId && test.type === "TOPIC") {
+        await tx.userProgress.upsert({
+          where: {
+            userId_subtopicId: {
+              userId,
+              subtopicId: sampleQuestion.subtopicId,
+            },
+          },
+          update: {
+            topicTestCompleted: true,
+          },
+          create: {
+            userId,
+            subtopicId: sampleQuestion.subtopicId,
+            topicTestCompleted: true,
+          },
+        });
+      }
+  
+      // Check achievement triggers
+      // 2. First mock attempted achievement
+      if (test.type === "MOCK") {
+        const existingAch = await tx.achievement.findFirst({
+          where: { userId, title: "First Mock Attempted" }
+        });
+        if (!existingAch) {
+          await tx.achievement.create({
+            data: {
+              title: "First Mock Attempted",
+              description: "Submitted your first full-length CAT mock test.",
+              userId
+            }
+          });
+        }
+      }
+      return attempt;
+    }).catch(async (error: unknown) => {
+      // A simultaneous request with the same key may have committed first.
+      // Only return an existing attempt owned by this authenticated user.
+      if (retryId) {
+        const existing = await prisma.attempt.findFirst({ where: { id: retryId, userId, testId: testId }, select: { id: true } });
+        if (existing) return existing;
+      }
+      throw error;
+    });
 
     return NextResponse.json({ success: true, attemptId: attempt.id });
   } catch (error: unknown) {
-    console.error("Submit test error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }

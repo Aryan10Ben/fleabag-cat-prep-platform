@@ -20,8 +20,9 @@ export default function PyqAnalysisPage() {
 
   useEffect(() => {
     fetch(`/api/pyq/analysis/${attemptId}`)
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then(setData)
+      .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [attemptId]);
 

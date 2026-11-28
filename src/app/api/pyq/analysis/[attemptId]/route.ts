@@ -1,15 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth-utils";
 
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ attemptId: string }> }
 ) {
   try {
+    const auth = await requireAuth();
+    if (!auth.ok) return auth.response;
+
     const { attemptId } = await params;
 
-    const attempt = await prisma.attempt.findUnique({
-      where: { id: attemptId },
+    const attempt = await prisma.attempt.findFirst({
+      where: { id: attemptId, userId: auth.userId },
       include: {
         catPyqPaper: true,
         sectionScores: true,

@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "./auth";
+import { prisma } from "./prisma";
 
 export type AuthResult =
   | { ok: true; userId: string; role: string }
@@ -24,7 +25,9 @@ export async function requireAuth(): Promise<AuthResult> {
 export async function requireAdmin(): Promise<AuthResult> {
   const auth = await requireAuth();
   if (!auth.ok) return auth;
-  if (auth.role !== "ADMIN") {
+  // JWT role claims can outlive a role change. Verify the current database role.
+  const current = await prisma.user.findUnique({ where: { id: auth.userId }, select: { role: true } });
+  if (auth.role !== "ADMIN" || current?.role !== "ADMIN") {
     return {
       ok: false,
       response: NextResponse.json({ error: "Forbidden: admin only" }, { status: 403 }),

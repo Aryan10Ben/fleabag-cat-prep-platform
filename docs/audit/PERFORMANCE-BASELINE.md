@@ -1,0 +1,5 @@
+# Performance measurement baseline — pending measurement
+
+Verified algorithmic improvement: progress category aggregation fetches only necessary metadata and uses a Map instead of repeated array scans (expected O(N+K) versus O(N*K)). No wall-clock speedup is asserted. PYQ checkpoint and timer effect dependencies were stabilized for correctness. No Lighthouse results have been collected in the restricted local environment.
+
+Protocol: use same commit data fixtures, supported browser, device/network settings and at least three runs per route; compare medians and retain raw JSON. Record LCP, FCP, CLS, TBT, JS transfer, API latency (p50/p95), DB query counts and execution plans. INP requires representative field interaction data; do not substitute lab TBT as measured INP. Measure landing, login, dashboard, Quant/VARC/LRDI, mock/PYQ catalog, active exam and result. Use synthetic test user and isolated PostgreSQL. No production load testing without approval. Do not claim benchmark success until logs exist.

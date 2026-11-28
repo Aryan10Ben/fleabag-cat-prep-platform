@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
         type: "TITA",
         difficulty: difficulty || "MEDIUM",
         solution: `Let the roots be a and 3a. Sum of roots = a + 3a = 4a = 8 => a = 2. The roots are 2 and 6. Product of roots = k = 2 * 6 = 12.`,
-        options: [],
+        options: [{ content: "12", isCorrect: true }],
       });
     } else {
       generatedQuestions.push({

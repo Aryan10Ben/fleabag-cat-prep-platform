@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
-import { getErrorMessage } from "@/lib/errors";
+import { parseDailyGoals } from "@/lib/request-validation";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 function getLocalDateString() {
@@ -49,8 +50,8 @@ export async function GET() {
             lrdiSolved: 0,
           },
         });
-      } catch (err: any) {
-        if (err.code === "P2002") {
+      } catch (err: unknown) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
           dailyProgress = await prisma.dailyGoalProgress.findUnique({
             where: {
               userId_date: {
@@ -77,18 +78,9 @@ export async function POST(req: NextRequest) {
     const auth = await requireAuth();
     if (!auth.ok) return auth.response;
 
-    const body = await req.json();
-    let { quantGoal, varcGoal, lrdiGoal } = body;
-
-    if (quantGoal !== undefined) {
-      quantGoal = Math.max(5, Math.min(100, Math.round(Number(quantGoal) / 5) * 5));
-    }
-    if (varcGoal !== undefined) {
-      varcGoal = Math.max(2, Math.min(100, Math.round(Number(varcGoal) / 2) * 2));
-    }
-    if (lrdiGoal !== undefined) {
-      lrdiGoal = Math.max(1, Math.min(100, Math.round(Number(lrdiGoal) / 1) * 1));
-    }
+    const parsed = parseDailyGoals(await req.json().catch(() => null));
+    if (!parsed) return NextResponse.json({ error: "Invalid daily goals" }, { status: 400 });
+    const { quantGoal, varcGoal, lrdiGoal } = parsed;
 
     const dateStr = getLocalDateString();
 

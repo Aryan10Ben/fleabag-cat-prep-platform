@@ -14,6 +14,7 @@ import {
   ListPlus
 } from "lucide-react";
 import type { GeneratedQuestionResult, SubtopicWithTopic } from "@/types/api";
+import { parseAdminCsv } from "@/lib/admin-csv";
 
 export default function AdminPanel() {
   const { data: session, status } = useSession();
@@ -130,9 +131,7 @@ A train leaves station A at 50km/h...,MCQ,MEDIUM,Standard speed relative formula
 
   const handleOptionChange = (idx: number, val: string) => {
     setOptions((prev) => {
-      const copy = [...prev];
-      copy[idx].content = val;
-      return copy;
+      return prev.map((opt, i) => i === idx ? { ...opt, content: val } : opt);
     });
   };
 
@@ -151,41 +150,7 @@ A train leaves station A at 50km/h...,MCQ,MEDIUM,Standard speed relative formula
     setNotice({ text: "", type: "" });
 
     try {
-      // Simple CSV row parser for MVP bulk uploads
-      const lines = csvContent.split("\n");
-      const questionsData = [];
-
-      for (let i = 1; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line) continue;
-        const cells = line.split(",");
-        
-        if (cells.length < 5) continue;
-        
-        const qContent = cells[0];
-        const qType = cells[1];
-        const qDiff = cells[2];
-        const qSol = cells[3];
-        const qSubName = cells[4];
-        
-        // MCQs have options
-        const opts = [];
-        if (qType === "MCQ" && cells.length >= 9) {
-          opts.push({ content: cells[5], isCorrect: true }); // Assume first is correct
-          opts.push({ content: cells[6], isCorrect: false });
-          opts.push({ content: cells[7], isCorrect: false });
-          opts.push({ content: cells[8], isCorrect: false });
-        }
-
-        questionsData.push({
-          content: qContent,
-          type: qType,
-          difficulty: qDiff,
-          solution: qSol,
-          subtopicName: qSubName,
-          options: opts,
-        });
-      }
+      const questionsData = parseAdminCsv(csvContent);
 
       const res = await fetch("/api/admin/upload", {
         method: "POST",
@@ -204,7 +169,7 @@ A train leaves station A at 50km/h...,MCQ,MEDIUM,Standard speed relative formula
       }
     } catch (err) {
       console.error(err);
-      setNotice({ text: "Invalid CSV format or parsing error.", type: "error" });
+      setNotice({ text: err instanceof Error ? err.message : "Invalid CSV format or parsing error.", type: "error" });
     } finally {
       setLoading(false);
     }
@@ -582,6 +547,17 @@ A train leaves station A at 50km/h...,MCQ,MEDIUM,Standard speed relative formula
               setLoading(true);
               try {
                 const payload = JSON.parse(pyqImportJson);
+                const preview = await fetch("/api/admin/pyq/import", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ ...payload, preview: true }),
+                });
+                const review = await preview.json();
+                if (!preview.ok) {
+                  setNotice({ text: review.error || "Import validation failed", type: "error" });
+                  return;
+                }
+                if (!window.confirm(`Import ${review.questionCount} validated questions into ${review.paperId}? Only use content you have permission to reproduce. No existing question positions will be overwritten.`)) return;
                 const res = await fetch("/api/admin/pyq/import", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },

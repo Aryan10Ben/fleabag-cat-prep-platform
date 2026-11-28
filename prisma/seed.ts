@@ -1,6 +1,9 @@
+import { assertLocalSeedDatabase } from "./seed-safety";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
+import { quantFixture } from "./quant-fixtures";
+import { readingPassage, readingFixture, reasoningSet, reasoningFixture, verbalFixture } from "./reasoning-fixtures";
 
 const prisma = new PrismaClient();
 
@@ -312,6 +315,7 @@ const lrdiFormulaSheets: Record<string, string> = {
 
 // Seeding Main Function
 async function main() {
+  assertLocalSeedDatabase(process.env);
   console.log("Starting DB seeding...");
 
   // 1. Clean Database
@@ -501,35 +505,16 @@ async function main() {
   const rcPassagesData: { id: string; subtopicId: string; title: string; content: string }[] = [];
   const rcSubtopics = ["Science & Technology RC", "History & Culture RC", "Philosophy RC", "Economics RC"];
 
-  const rcPassageTemplates = [
-    {
-      title: "Quantum Computing Horizons",
-      content: "Quantum computing represents a paradigm shift in computing technology. Unlike classical computers that encode information in bits (0s and 1s), quantum computers use qubits, which can exist in a superposition of states. This allows quantum systems to evaluate complex computations in parallel. Furthermore, entanglement allows qubits that are physically separated to share state instantly. The main hurdle remains decoherence, where external noise disrupts the fragile quantum states. Overcoming this will unlock cryptanalytic and molecular simulation breakthroughs."
-    },
-    {
-      title: "The Roman Imperial Collapse",
-      content: "Historians have long debated the primary drivers of the fall of the Western Roman Empire. While Edward Gibbon emphasized moral decay and the rise of Christianity, modern material history focuses on economic stagnation, soil exhaustion, and climate fluctuations. The empire's reliance on slave labor disincentivized technological innovation, while administrative bloat required unsustainable tax rates. Combined with migrations and localized inflation, the political structure fractured under its own weight rather than falling to a single military blow."
-    },
-    {
-      title: "Existentialism and Choice",
-      content: "Existentialism, popularised by Sartre, Camus, and de Beauvoir, asserts that 'existence precedes essence.' Humans are not born with a predefined purpose; instead, they must construct meaning through autonomous choices. This radical freedom induces existential dread or anxiety, as there is no moral framework to shift responsibility onto. Living authentically means accepting this anxiety and acting decisively, whereas denial of choice is termed 'bad faith' by Sartre."
-    },
-    {
-      title: "Behavioral Economics and Nudges",
-      content: "Classical economics assumes agents are rational actors maximizing utility. Behavioral economics, spearheaded by Kahneman and Tversky, proves that humans rely on heuristics that yield systematic cognitive biases. For instance, loss aversion dictates that losing $100 hurts twice as much as gaining $100 pleases. By designing choice architectures using subtle 'nudges'—like changing default choices for pension savings—policy makers can guide individuals toward optimal choices without restricting freedom."
-    }
-  ];
-
   for (const sName of rcSubtopics) {
     const sId = subtopicMap[sName];
     for (let pIdx = 1; pIdx <= 10; pIdx++) {
-      const template = rcPassageTemplates[(pIdx - 1) % rcPassageTemplates.length];
+      const template = readingPassage(sName,pIdx);
       const pId = randomUUID();
       rcPassagesData.push({
         id: pId,
         subtopicId: sId,
-        title: `${template.title} - Set ${pIdx}`,
-        content: `${template.content} This is passage section ${pIdx} evaluating advanced reading comprehension markers. It is designed to test structural reasoning, critical inferences, and vocabulary in context for the CAT exam.`
+        title: template.title,
+        content: template.content
       });
     }
   }
@@ -544,31 +529,16 @@ async function main() {
   const lrdiSetsData: { id: string; subtopicId: string; title: string; description: string }[] = [];
   const lrdiSubtopics = ["Arrangement", "Games and Tournaments", "Selection", "Distribution", "Venn Diagram", "Caselets", "Mixed Sets"];
 
-  const lrdiSetTemplates = [
-    {
-      title: "Circular Seating Grid",
-      description: "Eight delegates - A, B, C, D, E, F, G, and H sit around a circular table facing the center. A sits third to the left of G, who sits adjacent to C. F sits opposite to D. H sits adjacent to neither G nor A. B sits adjacent to E. Exactly three seats separate E and G."
-    },
-    {
-      title: "Round Robin Statistics",
-      description: "Four tennis players - P, Q, R, and S play a round-robin tournament where each player plays every other player exactly once. A win gets 2 points, draw 1 point, and loss 0. P finished with 4 points, Q had 3 points. No player remained undefeated. R and S draw their match."
-    },
-    {
-      title: "Project Allocation Matrix",
-      description: "A manager must select a team of 4 software engineers from a pool of 7 engineers: P, Q, R, S, T, U, and V. At least one of Q or R must be selected. If P is selected, T cannot be selected. S and U must either be selected together or rejected together. V cannot be selected unless R is selected."
-    }
-  ];
-
   for (const sName of lrdiSubtopics) {
     const sId = subtopicMap[sName];
     for (let setIdx = 1; setIdx <= 10; setIdx++) {
-      const template = lrdiSetTemplates[(setIdx - 1) % lrdiSetTemplates.length];
+      const template = reasoningSet(sName,setIdx);
       const setId = randomUUID();
       lrdiSetsData.push({
         id: setId,
         subtopicId: sId,
-        title: `${template.title} - Case ${setIdx}`,
-        description: `${template.description} Analyze the conditions for Set ${setIdx} and answer the 10 questions linked below.`
+        title: template.title,
+        description: template.description
       });
     }
   }
@@ -614,7 +584,7 @@ async function main() {
       subtopicQuestionsMap[sub.id].push(qId);
 
       const difficulty = qIdx <= 33 ? "EASY" : qIdx <= 67 ? "MEDIUM" : "HARD";
-      const type = qIdx % 10 === 0 ? "TITA" : "MCQ"; // 10% TITA questions
+      const type = qIdx % 10 === 0 && sub.name !== "Para Summary" ? "TITA" : "MCQ"; // Summary requires MCQ choices.
 
       let content = "";
       let solution = "";
@@ -630,15 +600,8 @@ async function main() {
         const passage = subPassages[passageIndex] || subPassages[0];
         rcPassageId = passage.id;
 
-        content = `According to Passage Set [${passage.title.split("-")[1].trim()}], which of the following statements matches the author's primary argument concerning the topic? (Q-${qIdx})`;
-        solution = `Shortcut / Easiest Way:\nRefer directly to paragraph 2. The author highlights the core mechanisms that define the topic, supporting option A. Options B, C, and D represent common distractors (misstatements or out-of-context facts).`;
-        correctAnsText = "Option A represents the primary argument supported by the text.";
-        optionsList = [
-          "Option A represents the primary argument supported by the text.",
-          "Option B contradicts the main thesis in paragraph 1.",
-          "Option C introduces an irrelevant external fact.",
-          "Option D exaggerates a minor detail in the passage."
-        ];
+        const f = readingFixture(sub.name,passageIndex+1,(qIdx-1)%10+1);
+        content=f.content;solution=f.solution;correctAnsText=f.answer;optionsList=f.options;
       } else if (isLRDI) {
         // Link to one of the 10 LRDI Sets
         const setIndex = Math.floor((qIdx - 1) / 10);
@@ -646,59 +609,24 @@ async function main() {
         const lrdiSet = subSets[setIndex] || subSets[0];
         lrdiSetId = lrdiSet.id;
 
-        content = `Based on the parameters defined in [${lrdiSet.title.split("-")[1].trim()}], what is the value or position that satisfies all conditions? (Q-${qIdx})`;
-        solution = `Shortcut / Easiest Way:\nWrite down the grid of constraints. Under the given conditions, the values fall into a linear sequence. The only option matching all bounds is the correct answer.`;
-        correctAnsText = "Value = 4 (or Option A)";
-        optionsList = ["Value = 4 (or Option A)", "Value = 6", "Value = 2", "Cannot be determined"];
+        const f = reasoningFixture(sub.name,setIndex+1,(qIdx-1)%10+1);
+        content=f.content;solution=f.solution;correctAnsText=f.answer;optionsList=f.options;
       } else {
-        // Quant & Verbal questions generated mathematically / logically
-        const x = ((qIdx * 7) % 20) + 5; // 5 to 24
-        const y = ((qIdx * 11) % 30) + 10; // 10 to 39
-        const z = ((qIdx * 13) % 40) + 50; // 50 to 89
-
         if (sub.category === "QUANT") {
-          if (qIdx % 3 === 0) {
-            // Percentages/Ratios/Math type 1
-            const ans = Math.round((x * y) / 10) * 10;
-            content = `A town has a population of ${z * 100}. If the number of males increases by ${x}% and females by ${y}%, the total population becomes ${z * 100 + ans}. Find the number of males in the town originally.`;
-            solution = `Shortcut / Easiest Way:\nLet males be M and females be F. M + F = ${z * 100}.\nIncrease: 0.${x}M + 0.${y}F = ${ans}.\nMultiply first equation by 0.${x} and subtract: (0.${y} - 0.${x})F = ${ans} - ${x * z}.\nSolve for F and M. Original males = ${Math.round(z * 100 - ans / 2)}.`;
-            correctAnsText = String(Math.round(z * 100 - ans / 2));
-            optionsList = [String(Math.round(z * 100 - ans / 2)), String(Math.round(z * 80)), String(Math.round(z * 120)), "None of these"];
-          } else if (qIdx % 3 === 1) {
-            // Math type 2
-            const speed = x + 30; // 35 to 54
-            const timeDiff = y; // 10 to 39 mins
-            const dist = Math.round((speed * (speed + 10) * timeDiff) / 600);
-            content = `A student walks from home to school at ${speed} km/h and arrives ${timeDiff} minutes late. If he increases his speed by 10 km/h, he arrives early. What is the distance between his home and school in km?`;
-            solution = `Shortcut / Easiest Way:\nUse the speed-ratio method. Ratio of speeds = ${speed} : ${speed + 10}.\nSince distance is constant, ratio of times is ${speed + 10} : ${speed}.\nDifference in time parts = 1 part = ${timeDiff} mins.\nCalculate total distance = ${dist} km.`;
-            correctAnsText = `${dist} km`;
-            optionsList = [`${dist} km`, `${dist + 5} km`, `${dist - 3} km`, `${Math.round(dist * 1.5)} km`];
-          } else {
-            // Math type 3
-            const terms = x + 10;
-            const ans = Math.round((terms * (terms + 1)) / 2);
-            content = `Find the sum of the first ${terms} terms of the series: 1, 2, 3, ..., ${terms}.`;
-            solution = `Shortcut / Easiest Way:\nApply the sum of first N natural numbers formula: N(N + 1) / 2.\nHere N = ${terms}.\nSum = [${terms} &times; ${terms + 1}] / 2 = ${ans}.`;
-            correctAnsText = String(ans);
-            optionsList = [String(ans), String(ans + terms), String(ans - terms), String(ans * 2)];
-          }
+          const fixture = quantFixture(subtopicsList.indexOf(sub), qIdx);
+          content = fixture.content;
+          solution = fixture.solution;
+          correctAnsText = fixture.answer;
+          optionsList = fixture.options;
         } else {
-          // Verbal Ability fallback
-          content = `Choose the option that represents the best summary of the paragraph about ${sub.name} (Q-${qIdx}).`;
-          solution = `Shortcut / Easiest Way:\nIdentify key arguments: sentence 1 introduces premise, sentence 2 limits scope. Option A correctly aggregates these items without adding out-of-bounds claims.`;
-          correctAnsText = "Option A correctly captures all core claims without logic distortions.";
-          optionsList = [
-            "Option A correctly captures all core claims without logic distortions.",
-            "Option B misses the primary limitation outlined in sentence 2.",
-            "Option C overgeneralizes the conclusion.",
-            "Option D contradicts the introductory premise."
-          ];
+          const f = verbalFixture(sub.name,qIdx);
+          content=f.content;solution=f.solution;correctAnsText=f.answer;optionsList=f.options;
+
         }
       }
 
       if (qIdx <= 30) {
-        const year = 2017 + ((qIdx - 1) % 8);
-        content = `[CAT ${year}] ${content}`;
+        content = `[Original practice] ${content}`;
         if (sub.category === "QUANT") {
           quantPyqIds.push(qId);
         } else if (sub.category === "VARC") {
@@ -720,6 +648,10 @@ async function main() {
         solution
       });
 
+      // Every new TITA fixture has a specific numeric answer key.
+      if (type === "TITA") {
+        optionsToInsert.push({ id: `opt-${qId}-0`, content: correctAnsText, isCorrect: true, questionId: qId });
+      }
       // Add to Options
       if (type === "MCQ") {
         optionsList.forEach((optText, oIdx) => {
@@ -876,7 +808,7 @@ async function main() {
       const testId = `t-pyq-${cat.key.toLowerCase()}-${testIdx}`;
       testsToInsert.push({
         id: testId,
-        name: `CAT PYQ ${cat.label} Sectional Test ${testIdx}`,
+        name: `CAT-style ${cat.label} Practice Test ${testIdx}`,
         type: "SECTION",
         category: cat.key,
         duration: 20

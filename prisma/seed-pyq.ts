@@ -1,5 +1,7 @@
+import { assertLocalSeedDatabase } from "./seed-safety";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { SECTION_META } from "../src/lib/pyq/constants";
+import { readingPassage, readingFixture, reasoningSet, reasoningFixture, verbalFixture } from "./reasoning-fixtures";
 
 interface SeedOption {
   id: string;
@@ -35,20 +37,17 @@ function makeMcqOptions(questionId: string, correct: string, distractors: string
 function varcQuestion(year: number, slot: number, order: number, passageId: string | null): SeedQuestionData {
   const id = `pyq-q-${year}-s${slot}-VARC-${order}`;
   const isRc = order <= 18;
-  const content = isRc
-    ? `According to the passage, which inference is most strongly supported? (Q${order})`
-    : `Select the best summary / para-jumble / odd-one-out for VARC item ${order}.`;
-  const opts = makeMcqOptions(id,
-    "Option A — aligns with the author's central claim",
-    ["Option B — contradicts paragraph 1", "Option C — out of scope detail", "Option D — extreme overgeneralization"]
-  );
+  const fixture = isRc ? readingFixture("Economics RC",(year-2020)*3+slot,order) : verbalFixture(order%2?"Para Jumbles":"Odd One Out",order);
+  const content = fixture.content;
+  const opts=makeMcqOptions(id,fixture.answer,fixture.options.filter(o=>o!==fixture.answer));
+
   return {
     id,
     content,
     type: "MCQ",
     difficulty: order <= 8 ? "EASY" : order <= 16 ? "MEDIUM" : "HARD",
     rcPassageId: isRc ? passageId : null,
-    solution: `Shortcut: Eliminate options adding facts not in the passage. The correct choice restates the thesis without distortion.`,
+    solution: fixture.solution,
     options: opts.map((o) => ({ ...o, questionId: id })),
   };
 }
@@ -56,28 +55,20 @@ function varcQuestion(year: number, slot: number, order: number, passageId: stri
 function dilrQuestion(year: number, slot: number, order: number, setId: string): SeedQuestionData {
   const id = `pyq-q-${year}-s${slot}-DILR-${order}`;
   const isTita = order % 5 === 0;
-  const content = `Based on the data set conditions, determine the value for constraint ${order}. ${
-    isTita ? "Enter TITA answer." : "Select the correct option."
-  }`;
-  const correct = String((order * 7 + slot) % 13 + 3);
+  const fixture=reasoningFixture("Original DILR",(year-2020)*3+slot,order);
+  const content=fixture.content;
+  const correct=fixture.answer;
+
   return {
     id,
     content,
     type: isTita ? "TITA" : "MCQ",
     difficulty: order <= 7 ? "EASY" : order <= 14 ? "MEDIUM" : "HARD",
     lrdiSetId: setId,
-    tableJson: JSON.stringify({
-      headers: ["Entity", "Value A", "Value B"],
-      rows: [
-        ["P", 12 + order, 8],
-        ["Q", 15, 10 + order],
-        ["R", 9, 14],
-      ],
-    }),
-    solution: `Build the grid from constraints. Fixed positions for row P and column totals give ${correct}.`,
+    solution: fixture.solution,
     options: isTita
       ? [{ id: `opt-${id}-0`, content: correct, isCorrect: true, questionId: id }]
-      : makeMcqOptions(id, correct, [String(+correct + 2), String(+correct - 1), "Cannot be determined"]).map((o) => ({
+      : makeMcqOptions(id, correct, fixture.options.filter(o=>o!==correct)).map((o) => ({
           ...o,
           questionId: id,
         })),
@@ -112,6 +103,7 @@ function qaQuestion(year: number, slot: number, order: number): SeedQuestionData
 }
 
 export async function seedPyqPapers(prisma: PrismaClient) {
+  assertLocalSeedDatabase(process.env);
   console.log("Seeding CAT PYQ papers (2020–2025, 3 slots each)...");
 
   await prisma.examSession.deleteMany({});
@@ -143,7 +135,7 @@ export async function seedPyqPapers(prisma: PrismaClient) {
         id: paperId,
         year,
         slot,
-        title: `CAT ${year} Slot ${slot}`,
+        title: `CAT-style Practice ${year} Slot ${slot} (Synthetic)`,
         status: "PUBLISHED",
       });
 
@@ -152,8 +144,8 @@ export async function seedPyqPapers(prisma: PrismaClient) {
         where: { id: passageId },
         create: {
           id: passageId,
-          title: `RC Passage Set — CAT ${year} Slot ${slot}`,
-          content: `Original practice passage for CAT ${year} Slot ${slot}. The passage discusses innovation, trade-offs in policy design, and long-term economic resilience. Analysts argue that short-term metrics often obscure structural shifts. Candidates should track the author's qualifiers: "however", "nevertheless", and limiting phrases that bound conclusions. This is placeholder content for import-ready architecture — replace with legally obtained PYQ passages via admin import.`,
+          title: `Original RC Practice — ${year} Slot ${slot}`,
+          content: readingPassage("Economics RC",(year-2020)*3+slot).content,
         },
         update: {},
       });
@@ -163,8 +155,8 @@ export async function seedPyqPapers(prisma: PrismaClient) {
         where: { id: lrdiSetId },
         create: {
           id: lrdiSetId,
-          title: `DILR Set — CAT ${year} Slot ${slot}`,
-          description: `Eight participants P–W are assigned to projects Alpha, Beta, Gamma. Each project has 2–3 members. P is not with Q. If R is on Alpha, S is on Beta. T and U are together. V is on Gamma only if W is on Alpha. Determine assignments using the table provided.`,
+          title: `Original DILR Practice — ${year} Slot ${slot}`,
+          description: reasoningSet("Original DILR",(year-2020)*3+slot).description,
         },
         update: {},
       });

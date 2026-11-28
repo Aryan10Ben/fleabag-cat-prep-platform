@@ -2,13 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import, fix/catprep-v2-refresh-recovery, fix/catprep-v2-varc-lrdi-fixtures, fix/catprep-v2-release-safety, fix/catprep-v2-mock-and-history, release/catprep-v2-review]
   pull_request:
-    branches: [main]
+    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import, fix/catprep-v2-refresh-recovery, fix/catprep-v2-varc-lrdi-fixtures, fix/catprep-v2-release-safety]
 
 jobs:
   lint-and-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     services:
       postgres:
@@ -27,6 +27,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
+      DIRECT_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
       NEXTAUTH_SECRET: ci-test-secret-key-for-build-only
       NEXTAUTH_URL: http://localhost:3000
       SEED_DEMO_USERS: "false"
@@ -43,4 +44,49 @@ jobs:
 
       - run: npx prisma db push
       - run: npm run lint
+      - run: npm run test:unit
       - run: npm run build
+      - name: Seed disposable CI database
+        env:
+          SEED_DEMO_USERS: "true"
+        run: npm run db:seed
+      - name: Audit question structures on synthetic fixtures
+        env:
+          CATPREP_ISOLATED_TEST_DB: "true"
+        run: npx tsx scripts/audit-question-bank.ts
+      - run: npx playwright install --with-deps chromium
+      - name: Run browser and API regression suite
+        env:
+          CATPREP_ISOLATED_TEST_DB: "true"
+        run: |
+          npm run start > /tmp/catprep-test-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null || { cat /tmp/catprep-test-server.log; exit 1; }
+          npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-regression-artifacts
+          path: test-results/
+          retention-days: 7
+
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Report unused dependencies, files and exports
+        run: npx --yes knip@6.43.0 --no-exit-code
+      - name: Enforce high and critical dependency advisory gate
+        run: npm audit --audit-level=high

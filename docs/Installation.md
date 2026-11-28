@@ -57,7 +57,7 @@ NEXTAUTH_URL=http://localhost:3000
 SEED_DEMO_USERS=true
 ```
 
-> Set `SEED_DEMO_USERS=false` in production to skip demo accounts during seeding.
+> Destructive seeds are local-only and refuse production/deployment environments or remote database URLs. Use a disposable local database. SEED_DEMO_USERS controls only demo account creation, not whether records are deleted.
 
 ## 4. Initialize the Database
 

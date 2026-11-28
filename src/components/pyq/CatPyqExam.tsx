@@ -1,40 +1,21 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { evaluateCalculator } from "@/lib/calculator";
+import { parseLocalCheckpoint, restoreLocalCheckpoint, sessionSubmissionKey } from "@/lib/pyq/checkpoint";
 import { useSession } from "next-auth/react";
 import { Calculator, Clock, ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
-import MathRenderer from "./MathRenderer";
+import QuestionBody from "./QuestionBody";
+import type { AnswerState, Question, Paper } from "./exam-types";
 import { CAT_SECTIONS, SECTION_META, type CatSection } from "@/lib/pyq/constants";
-
-type AnswerState = {
-  selectedOptionId: string | null;
-  titaAnswer: string;
-  isMarkedReview: boolean;
-  visited: boolean;
-  section: CatSection;
-};
-
-type Question = {
-  id: string;
-  content: string;
-  type: string;
-  difficulty: string;
-  section: CatSection;
-  order: number;
-  options: { id: string; content: string; isCorrect: boolean }[];
-  rcPassage?: { title: string; content: string } | null;
-  lrdiSet?: { title: string; description: string } | null;
-  tableJson?: string | null;
-  imageUrl?: string | null;
-};
 
 export default function CatPyqExam({ paperId }: { paperId: string }) {
   const router = useRouter();
   const { data: session } = useSession();
   const candidateName = session?.user?.name || "CAT Aspirant";
 
-  const [paper, setPaper] = useState<any>(null);
+  const [paper, setPaper] = useState<Paper | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [started, setStarted] = useState(false);
@@ -56,47 +37,74 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
   const [calcInput, setCalcInput] = useState("");
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const submissionKeyRef = useRef<string | null>(null);
+  const serverVersion = useRef<string | null>(null);
+  const generationRef = useRef<{id:string;userId:string;startedAt:string} | null>(null);
+  const checkpointConflict = useRef(false);
+  const storageKey = `catprep:pyq:${paperId}`;
+  const submittingRef = useRef(false);
   const persistRef = useRef<NodeJS.Timeout | null>(null);
+  const saveInFlight = useRef(false);
+  const checkpointRef = useRef({ currentSection, sectionIndex, sectionTimers, answers, questionTimes });
+  const questionIdRef = useRef<string | undefined>(undefined);
+  const expiryHandled = useRef<CatSection | null>(null);
 
-  const sectionQuestions: Question[] =
-    paper?.sections?.find((s: any) => s.section === currentSection)?.questions?.map((q: any) => ({
+  const sectionQuestions: Question[] = useMemo(() =>
+    paper?.sections?.find((s) => s.section === currentSection)?.questions?.map((q) => ({
       ...q,
       section: currentSection,
-    })) ?? [];
+    })) ?? [], [paper, currentSection]);
 
   const totalSecondsLeft = CAT_SECTIONS.reduce((sum, sec) => sum + sectionTimers[sec], 0);
 
-  const persistSession = useCallback(async () => {
-    if (!sessionId) return;
-    await fetch(`/api/pyq/session/${sessionId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        currentSection,
-        sectionIndex,
-        sectionTimers,
-        answers,
-        questionTimes,
-      }),
-    });
-  }, [sessionId, currentSection, sectionIndex, sectionTimers, answers, questionTimes]);
+  useEffect(() => {
+    checkpointRef.current = { currentSection, sectionIndex, sectionTimers, answers, questionTimes };
+    questionIdRef.current = sectionQuestions[currentIndex]?.id;
+  }, [currentSection, sectionIndex, sectionTimers, answers, questionTimes, sectionQuestions, currentIndex]);
+
+  const persistSession = useCallback(async (keepalive = false) => {
+    if (!sessionId || saveInFlight.current || submittingRef.current || checkpointConflict.current) return;
+    saveInFlight.current = true;
+    try {
+      const response = await fetch(`/api/pyq/session/${sessionId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...checkpointRef.current, version: serverVersion.current ?? undefined }),
+        keepalive,
+      });
+      if (response.ok) {
+        const data = await response.json();
+        serverVersion.current = data.session.updatedAt;
+      } else if (response.status === 409) {
+        checkpointConflict.current = true;
+        console.warn("Session changed in another tab; checkpoint synchronization paused.");
+      } else console.warn("Exam checkpoint not saved", response.status);
+    } catch {
+      // The next scheduled checkpoint retries with the latest state.
+      console.warn("Exam checkpoint request failed");
+    } finally {
+      saveInFlight.current = false;
+    }
+  }, [sessionId]);
 
   useEffect(() => {
     async function init() {
+      let local = null;
+      try { local = parseLocalCheckpoint(sessionStorage.getItem(storageKey)); } catch {}
       const [paperRes, sessionRes] = await Promise.all([
         fetch(`/api/pyq/papers/${paperId}`),
         fetch("/api/pyq/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ paperId }),
+          body: JSON.stringify({ paperId, resumeStartedAt: local?.startedAt }),
         }),
       ]);
       if (paperRes.ok) {
-        const data = await paperRes.json();
+        const data: { paper: Paper } = await paperRes.json();
         setPaper(data.paper);
         const initAnswers: Record<string, AnswerState> = {};
-        data.paper.sections.forEach((sec: any) => {
-          sec.questions.forEach((q: any) => {
+        data.paper.sections.forEach((sec) => {
+          sec.questions.forEach((q) => {
             initAnswers[q.id] = {
               selectedOptionId: null,
               titaAnswer: "",
@@ -109,8 +117,17 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         setAnswers(initAnswers);
       }
       if (sessionRes.ok) {
-        const { session: sess } = await sessionRes.json();
+        const { session: sess, attemptId } = await sessionRes.json();
+        if (attemptId) {
+          try { sessionStorage.removeItem(storageKey); } catch {}
+          router.replace(`/pyq/${paperId}/analysis/${attemptId}`);
+          return;
+        }
         setSessionId(sess.id);
+        generationRef.current = {id:sess.id,userId:sess.userId,startedAt:sess.startedAt};
+        serverVersion.current = sess.updatedAt;
+        submissionKeyRef.current = sessionSubmissionKey(sess.id,sess.startedAt);
+        checkpointConflict.current = false;
         if (sess.answersJson && sess.answersJson !== "{}") {
           setAnswers(JSON.parse(sess.answersJson));
         }
@@ -122,49 +139,67 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
         }
         setCurrentSection(sess.currentSection as CatSection);
         setSectionIndex(sess.sectionIndex);
+        setLockedSections(new Set(CAT_SECTIONS.slice(0, sess.sectionIndex)));
+        const restored = restoreLocalCheckpoint(local, sess);
+        if (restored) {
+          const c = restored.checkpoint;
+          setAnswers(c.answers); setSectionTimers(c.sectionTimers); setQuestionTimes(c.questionTimes);
+          setCurrentSection(c.currentSection); setSectionIndex(c.sectionIndex);
+          setLockedSections(new Set(CAT_SECTIONS.slice(0,c.sectionIndex)));
+          setCurrentIndex(restored.currentIndex); setStarted(restored.active);
+        }
       }
       setLoading(false);
     }
-    init();
-  }, [paperId]);
+    void init().catch((error: unknown) => {
+      console.error("Unable to load exam", error);
+      setLoading(false);
+    });
+  }, [paperId, router, storageKey]);
+
+  // Store only this tab's exam checkpoint, never session credentials.
+  useEffect(() => {
+    if (!started || !generationRef.current || !serverVersion.current || checkpointConflict.current) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        sessionId:generationRef.current.id,userId:generationRef.current.userId,
+        startedAt:generationRef.current.startedAt,version:serverVersion.current,
+        currentIndex,savedAt:Date.now(),active:!showSectionWarning,checkpoint:{currentSection,sectionIndex,sectionTimers,answers,questionTimes}
+      }));
+    } catch { /* storage unavailable: server checkpoint remains the fallback */ }
+  }, [started,storageKey,currentIndex,currentSection,sectionIndex,sectionTimers,answers,questionTimes,showSectionWarning]);
 
   useEffect(() => {
-    if (!started) return;
+    if (!started || submitting || showSectionWarning) return;
+    let lastTick = performance.now();
     timerRef.current = setInterval(() => {
-      setSectionTimers((prev) => {
-        const sec = currentSection;
-        if (prev[sec] <= 1) {
-          handleSectionTimeUp();
-          return { ...prev, [sec]: 0 };
-        }
-        return { ...prev, [sec]: prev[sec] - 1 };
-      });
-      const q = sectionQuestions[currentIndex];
-      if (q) {
-        setQuestionTimes((prev) => ({
-          ...prev,
-          [q.id]: (prev[q.id] || 0) + 1,
-        }));
+      const now = performance.now();
+      const elapsed = Math.floor((now - lastTick) / 1000);
+      if (elapsed < 1) return;
+      lastTick += elapsed * 1000;
+      const remaining = checkpointRef.current.sectionTimers[currentSection];
+      const consumed = Math.min(remaining, elapsed);
+      setSectionTimers(prev => ({ ...prev, [currentSection]: Math.max(0, prev[currentSection] - elapsed) }));
+      const questionId = questionIdRef.current;
+      if (questionId && consumed > 0) {
+        setQuestionTimes(prev => ({ ...prev, [questionId]: (prev[questionId] || 0) + consumed }));
       }
-    }, 1000);
+    }, 250);
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [started, currentSection, currentIndex, sectionQuestions]);
+  }, [started, currentSection, submitting, showSectionWarning]);
 
   useEffect(() => {
-    if (!started || !sessionId) return;
-    persistRef.current = setInterval(persistSession, 5000);
+    if (!started || !sessionId || submitting) return;
+    persistRef.current = setInterval(() => { void persistSession(); }, 5000);
+    const onPageHide = () => { void persistSession(true); };
+    window.addEventListener("pagehide", onPageHide);
     return () => {
       if (persistRef.current) clearInterval(persistRef.current);
+      window.removeEventListener("pagehide", onPageHide);
     };
-  }, [started, sessionId, persistSession]);
-
-  useEffect(() => {
-    const onBeforeUnload = () => persistSession();
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [persistSession]);
+  }, [started, sessionId, submitting, persistSession]);
 
   const handleSectionTimeUp = () => {
     setLockedSections((prev) => new Set(prev).add(currentSection));
@@ -183,18 +218,19 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
     setCurrentSection(next);
     setCurrentIndex(0);
     setShowSectionWarning(null);
-    const firstQ = paper.sections.find((s: any) => s.section === next)?.questions?.[0];
+    const firstQ = paper?.sections.find((s) => s.section === next)?.questions?.[0];
     if (firstQ) {
       setAnswers((prev) => ({
         ...prev,
         [firstQ.id]: { ...prev[firstQ.id], visited: true },
       }));
     }
-    persistSession();
   };
 
   const handleSubmit = async () => {
-    if (submitting) return;
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    submissionKeyRef.current ??= crypto.randomUUID();
     setSubmitting(true);
     const totalTime = CAT_SECTIONS.reduce(
       (s, sec) => s + SECTION_META[sec].duration * 60 - sectionTimers[sec],
@@ -203,25 +239,35 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
     try {
       const res = await fetch(`/api/pyq/papers/${paperId}/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKeyRef.current },
         body: JSON.stringify({
           answers,
           questionTimes,
           timeSpent: totalTime,
           sessionId,
+          sessionStartedAt: generationRef.current?.startedAt,
         }),
       });
       if (res.ok) {
         const data = await res.json();
+        try { sessionStorage.removeItem(storageKey); } catch {}
         router.push(`/pyq/${paperId}/analysis/${data.attemptId}`);
       } else {
         alert("Submit failed");
+        submittingRef.current = false;
         setSubmitting(false);
       }
     } catch {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    if (!started || submitting || sectionTimers[currentSection] > 0 || expiryHandled.current === currentSection) return;
+    expiryHandled.current = currentSection;
+    handleSectionTimeUp();
+  }, [started, submitting, currentSection, sectionTimers, handleSectionTimeUp]);
 
   const formatTime = (s: number) =>
     `${Math.floor(s / 3600) > 0 ? Math.floor(s / 3600) + ":" : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -304,7 +350,7 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
     );
   }
 
-  const currentQ = sectionQuestions[currentIndex];
+  const currentQ = sectionQuestions[Math.min(currentIndex, Math.max(0, sectionQuestions.length - 1))];
   const qState = currentQ ? answers[currentQ.id] : null;
   const hasSplit = currentQ?.rcPassage || currentQ?.lrdiSet;
   const tableData = currentQ?.tableJson ? JSON.parse(currentQ.tableJson) : null;
@@ -496,7 +542,7 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
                 onClick={() => {
                   if (c === "C") setCalcInput("");
                   else if (c === "=") {
-                    try { setCalcInput(String(Function(`"use strict";return(${calcInput})`)())); } catch { setCalcInput("Err"); }
+                    try { setCalcInput(String(evaluateCalculator(calcInput))); } catch { setCalcInput("Err"); }
                   } else setCalcInput((p) => p + c);
                 }}
                 className={`py-1.5 rounded ${c === "=" ? "bg-indigo-600 text-white" : "bg-slate-100"}`}
@@ -507,88 +553,6 @@ export default function CatPyqExam({ paperId }: { paperId: string }) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function QuestionBody({
-  currentQ,
-  qState,
-  setAnswers,
-  currentIndex,
-  onNext,
-  large,
-}: {
-  currentQ: Question;
-  qState: AnswerState | null;
-  setAnswers: React.Dispatch<React.SetStateAction<Record<string, AnswerState>>>;
-  currentIndex: number;
-  onNext: () => void;
-  large?: boolean;
-}) {
-  if (!qState) return null;
-  return (
-    <div className={`flex flex-col justify-between h-full ${large ? "" : "bg-white rounded-lg border p-4"}`}>
-      <div className="space-y-3">
-        <span className="text-xs tracking-wide font-bold text-slate-400">Q{currentIndex + 1} · {currentQ.difficulty} · {currentQ.type}</span>
-        <MathRenderer content={currentQ.content} className={large ? "text-base" : "text-sm"} />
-        {currentQ.imageUrl && <img src={currentQ.imageUrl} alt="Question" className="max-w-full rounded border" />}
-        <div className="space-y-2 pt-2">
-          {currentQ.type === "MCQ" ? (
-            currentQ.options.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() =>
-                  setAnswers((prev) => ({
-                    ...prev,
-                    [currentQ.id]: { ...prev[currentQ.id], selectedOptionId: opt.id, isMarkedReview: false },
-                  }))
-                }
-                className={`w-full p-3 rounded-lg border text-left text-sm ${
-                  qState.selectedOptionId === opt.id ? "border-indigo-600 bg-indigo-50 font-semibold" : "border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                {opt.content}
-              </button>
-            ))
-          ) : (
-            <input
-              type="text"
-              value={qState.titaAnswer}
-              onChange={(e) =>
-                setAnswers((prev) => ({
-                  ...prev,
-                  [currentQ.id]: { ...prev[currentQ.id], titaAnswer: e.target.value },
-                }))
-              }
-              placeholder="Type In The Answer (TITA)"
-              className="w-full max-w-xs px-3 py-2 border rounded-lg text-sm"
-            />
-          )}
-        </div>
-      </div>
-      <div className="flex justify-between pt-4 border-t mt-4 gap-2">
-        <button
-          onClick={() =>
-            setAnswers((prev) => ({
-              ...prev,
-              [currentQ.id]: { ...prev[currentQ.id], selectedOptionId: null, titaAnswer: "", isMarkedReview: false },
-            }))
-          }
-          className="px-3 py-1.5 border text-xs font-bold rounded-lg"
-        >
-          Clear
-        </button>
-        <button
-          onClick={() => {
-            setAnswers((prev) => ({ ...prev, [currentQ.id]: { ...prev[currentQ.id], isMarkedReview: true } }));
-            onNext();
-          }}
-          className="px-3 py-1.5 bg-amber-600 text-white text-xs font-bold rounded-lg"
-        >
-          Mark & Next
-        </button>
-      </div>
     </div>
   );
 }

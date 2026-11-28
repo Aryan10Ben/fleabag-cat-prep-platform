@@ -1,0 +1,87 @@
+name: Isolated performance comparison
+on:
+  push:
+    branches: [test/catprep-v2-performance-regression]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: catprep
+          POSTGRES_PASSWORD: catprep
+          POSTGRES_DB: catprep
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U catprep -d catprep"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
+      DIRECT_URL: postgresql://catprep:catprep@localhost:5432/catprep?schema=public
+      NEXTAUTH_SECRET: benchmark-isolated-fixture-only-not-production
+      NEXTAUTH_URL: http://localhost:3000
+      CATPREP_ISOLATED_TEST_DB: "true"
+      SEED_DEMO_USERS: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma db push && npm run db:seed
+      - run: npx playwright install --with-deps chromium
+      - name: Prepare baseline and candidate builds
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/catprep-baseline" d4caed7cb2df3a31e3003d72e8fb2766d1d4c0a5
+          (cd "$RUNNER_TEMP/catprep-baseline" && npm ci && npm run build)
+          npm run build
+          npm install --prefix "$RUNNER_TEMP/catprep-lighthouse" --no-save --ignore-scripts lighthouse@12.8.2
+      - name: Compare browser and Lighthouse samples
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/benchmark-artifacts"
+          mkdir -p "$out"
+          export CHROME_PATH="$(node -e "console.log(require('@playwright/test').chromium.executablePath())")"
+          lighthouse="$RUNNER_TEMP/catprep-lighthouse/node_modules/.bin/lighthouse"
+          for label in baseline candidate; do
+            dir="$GITHUB_WORKSPACE"
+            if [ "$label" = baseline ]; then dir="$RUNNER_TEMP/catprep-baseline"; fi
+            (cd "$dir" && exec node node_modules/next/dist/bin/next start -p 3000) > "$out/$label-server.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for i in $(seq 1 60); do
+              if curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null; then break; fi
+              sleep 1
+            done
+            curl --fail --silent http://localhost:3000/api/auth/csrf >/dev/null
+            node scripts/benchmark-pages.mjs "$label" "$out"
+            for profile in desktop mobile; do
+              for route in landing login; do
+                url=http://localhost:3000/
+                if [ "$route" = login ]; then url=http://localhost:3000/login; fi
+                args=()
+                if [ "$profile" = desktop ]; then args+=(--preset=desktop); fi
+                "$lighthouse" "$url" "${args[@]}" --only-categories=performance --chrome-flags="--headless --no-sandbox" --output=json --output-path="$out/$label-$profile-$route-lighthouse.json" --quiet
+              done
+            done
+            kill "$pid"
+            wait "$pid" || true
+            trap - EXIT
+          done
+          node scripts/summarize-benchmarks.mjs "$out"
+          cat "$out/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-performance-comparison
+          path: benchmark-artifacts/
+          retention-days: 7

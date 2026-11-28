@@ -1,7 +1,10 @@
+import { observeApi } from "@/lib/telemetry";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth-utils";
 import { getErrorMessage } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { parseProgressUpdate } from "@/lib/request-validation";
 
 function getLocalDateString() {
   const d = new Date();
@@ -11,6 +14,10 @@ function getLocalDateString() {
 }
 
 export async function GET(req: NextRequest) {
+  return observeApi("/api/user/progress", "GET", () => handleGET(req));
+}
+
+async function handleGET(req: NextRequest) {
   try {
     const auth = await requireAuth();
     if (!auth.ok) return auth.response;
@@ -59,6 +66,7 @@ export async function GET(req: NextRequest) {
       }
 
       await prisma.userProgress.createMany({
+        skipDuplicates: true,
         data: allSubtopics.map((sub) => ({
           userId,
           subtopicId: sub.id,
@@ -82,50 +90,12 @@ export async function GET(req: NextRequest) {
       });
     }
 
-        // Calculate percentages based on actual questions correctly answered
-    const totalQuestions = await prisma.question.findMany({
-      include: { subtopic: { include: { topic: true } } }
-    });
-    
-    let quantTotalQuestions = 0;
-    let varcTotalQuestions = 0;
-    let lrdiTotalQuestions = 0;
-
-    totalQuestions.forEach(q => {
-      const cat = q.subtopic?.topic?.category;
-      if (cat === "QUANT") quantTotalQuestions++;
-      else if (cat === "VARC") varcTotalQuestions++;
-      else if (cat === "LRDI") lrdiTotalQuestions++;
-    });
-
-    // We fetch attemptAnswers later in the file, so we need to calculate correct unique questions here.
-    const allAttemptAnswers = await prisma.attemptAnswer.findMany({
-      where: { attempt: { userId }, isCorrect: true },
-      select: { questionId: true }
-    });
-    const uniqueCorrectQIds = new Set(allAttemptAnswers.map(a => a.questionId));
-
-    let quantCorrect = 0;
-    let varcCorrect = 0;
-    let lrdiCorrect = 0;
-    
-    uniqueCorrectQIds.forEach(qid => {
-      const q = totalQuestions.find(x => x.id === qid);
-      if (q) {
-        const cat = q.subtopic?.topic?.category;
-        if (cat === "QUANT") quantCorrect++;
-        else if (cat === "VARC") varcCorrect++;
-        else if (cat === "LRDI") lrdiCorrect++;
-      }
-    });
-
-    const totalBank = quantTotalQuestions + varcTotalQuestions + lrdiTotalQuestions;
-    const totalCorrect = quantCorrect + varcCorrect + lrdiCorrect;
-
-    const overallProgress = totalBank > 0 ? Math.round((totalCorrect / totalBank) * 100) : 0;
-    const quantProgress = quantTotalQuestions > 0 ? Math.round((quantCorrect / quantTotalQuestions) * 100) : 0;
-    const varcProgress = varcTotalQuestions > 0 ? Math.round((varcCorrect / varcTotalQuestions) * 100) : 0;
-    const lrdiProgress = lrdiTotalQuestions > 0 ? Math.round((lrdiCorrect / lrdiTotalQuestions) * 100) : 0;
+    // Aggregate question-bank totals in PostgreSQL rather than transferring every ID.
+    const [bankCounts, subtopicCategories] = await Promise.all([
+      prisma.question.groupBy({ by: ["subtopicId"], where: { subtopicId: { not: null } }, _count: { _all: true } }),
+      prisma.subtopic.findMany({ select: { id: true, topic: { select: { category: true } } } }),
+    ]);
+    const categoryBySubtopic = new Map(subtopicCategories.map(sub => [sub.id, sub.topic.category]));
 
     // Build topicProgress
     const topicProgress: Record<string, { total: number; completed: number }> = {};
@@ -182,8 +152,8 @@ export async function GET(req: NextRequest) {
             lrdiSolved: 0,
           },
         });
-      } catch (err: any) {
-        if (err.code === "P2002") {
+      } catch (err: unknown) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
           dailyGoalProgress = await prisma.dailyGoalProgress.findUnique({
             where: {
               userId_date: {
@@ -233,14 +203,29 @@ export async function GET(req: NextRequest) {
       }
     });
 
-    const questionMap = new Map<string, any>();
-    questions.forEach((q) => {
-      questionMap.set(q.id, q);
-    });
+    const questionMap = new Map(questions.map(q => [q.id, q]));
+    const uniqueCorrectQIds = new Set(attemptAnswers.filter(a => a.isCorrect).map(a => a.questionId));
+    const totals = { QUANT: 0, VARC: 0, LRDI: 0 };
+    const correct = { QUANT: 0, VARC: 0, LRDI: 0 };
+    const isCategory = (category: string | undefined): category is keyof typeof totals =>
+      category === "QUANT" || category === "VARC" || category === "LRDI";
+    for (const row of bankCounts) {
+      const category = row.subtopicId ? categoryBySubtopic.get(row.subtopicId) : undefined;
+      if (isCategory(category)) totals[category] += row._count._all;
+    }
+    for (const id of uniqueCorrectQIds) {
+      const category = questionMap.get(id)?.subtopic?.topic.category;
+      if (isCategory(category)) correct[category]++;
+    }
+    const percentage = (n: number, d: number) => d > 0 ? Math.round(n / d * 100) : 0;
+    const overallProgress = percentage(correct.QUANT + correct.VARC + correct.LRDI, totals.QUANT + totals.VARC + totals.LRDI);
+    const quantProgress = percentage(correct.QUANT, totals.QUANT);
+    const varcProgress = percentage(correct.VARC, totals.VARC);
+    const lrdiProgress = percentage(correct.LRDI, totals.LRDI);
 
     // Group answers by subtopic and populate revision queue
     const subtopicStats: Record<string, { total: number; correct: number; totalTime: number }> = {};
-    const revisionQueue: any[] = [];
+    const revisionQueue: { id: string; content: string; topic: string; category: string; userAnswer?: string; correctAnswer?: string }[] = [];
     const seenRevQ = new Set<string>();
 
     attemptAnswers.forEach((ans) => {
@@ -266,11 +251,9 @@ export async function GET(req: NextRequest) {
             topic: q.subtopic?.topic?.name || "Unknown",
             category: q.subtopic?.topic?.category || "Unknown",
             userAnswer: ans.selectedOptionId 
-              ? q.options.find((o: any) => o.id === ans.selectedOptionId)?.content 
+              ? q.options.find((o) => o.id === ans.selectedOptionId)?.content 
               : ans.titaAnswer || "(Skipped)",
-            correctAnswer: q.type === "MCQ"
-              ? q.options.find((o: any) => o.isCorrect)?.content
-              : q.answer
+            correctAnswer: q.options.find((o) => o.isCorrect)?.content
           });
         }
       }
@@ -372,23 +355,24 @@ export async function GET(req: NextRequest) {
       subtopicStats,
     });
   } catch (error: unknown) {
-    console.error("GET user progress error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
+  return observeApi("/api/user/progress", "POST", () => handlePOST(req));
+}
+
+async function handlePOST(req: NextRequest) {
   try {
     const auth = await requireAuth();
     if (!auth.ok) return auth.response;
     const userId = auth.userId;
 
-    const body = await req.json();
-    const { subtopicId, field, value, questionsAnswered } = body; // field = 'formulaSheetRead', etc.
-
-    if (!subtopicId || !field) {
-      return NextResponse.json({ error: "Missing required parameters" }, { status: 400 });
-    }
+    const parsed = parseProgressUpdate(await req.json().catch(() => null));
+    if (!parsed) return NextResponse.json({ error: "Invalid progress update" }, { status: 400 });
+    const { subtopicId, field, value, questionsAnswered } = parsed;
 
     // Update progress row
     const progress = await prisma.userProgress.upsert({
@@ -473,7 +457,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, progress });
   } catch (error: unknown) {
-    console.error("POST user progress error:", error);
+    // The route wrapper records a privacy-safe status and duration.
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }
