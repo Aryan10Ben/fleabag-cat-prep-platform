@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
+import { quantFixture } from "./quant-fixtures";
 
 const prisma = new PrismaClient();
 
@@ -651,37 +652,12 @@ async function main() {
         correctAnsText = "Value = 4 (or Option A)";
         optionsList = ["Value = 4 (or Option A)", "Value = 6", "Value = 2", "Cannot be determined"];
       } else {
-        // Quant & Verbal questions generated mathematically / logically
-        const x = ((qIdx * 7) % 20) + 5; // 5 to 24
-        const y = ((qIdx * 11) % 30) + 10; // 10 to 39
-        const z = ((qIdx * 13) % 40) + 50; // 50 to 89
-
         if (sub.category === "QUANT") {
-          if (qIdx % 3 === 0) {
-            // Percentages/Ratios/Math type 1
-            const ans = Math.round((x * y) / 10) * 10;
-            content = `A town has a population of ${z * 100}. If the number of males increases by ${x}% and females by ${y}%, the total population becomes ${z * 100 + ans}. Find the number of males in the town originally.`;
-            solution = `Shortcut / Easiest Way:\nLet males be M and females be F. M + F = ${z * 100}.\nIncrease: 0.${x}M + 0.${y}F = ${ans}.\nMultiply first equation by 0.${x} and subtract: (0.${y} - 0.${x})F = ${ans} - ${x * z}.\nSolve for F and M. Original males = ${Math.round(z * 100 - ans / 2)}.`;
-            correctAnsText = String(Math.round(z * 100 - ans / 2));
-            optionsList = [String(Math.round(z * 100 - ans / 2)), String(Math.round(z * 80)), String(Math.round(z * 120)), "None of these"];
-          } else if (qIdx % 3 === 1) {
-            // Math type 2
-            const speed = x + 30; // 35 to 54
-            const timeDiff = y; // 10 to 39 mins
-            const dist = Math.round((speed * (speed + 10) * timeDiff) / 600);
-            content = `A student walks from home to school at ${speed} km/h and arrives ${timeDiff} minutes late. If he increases his speed by 10 km/h, he arrives early. What is the distance between his home and school in km?`;
-            solution = `Shortcut / Easiest Way:\nUse the speed-ratio method. Ratio of speeds = ${speed} : ${speed + 10}.\nSince distance is constant, ratio of times is ${speed + 10} : ${speed}.\nDifference in time parts = 1 part = ${timeDiff} mins.\nCalculate total distance = ${dist} km.`;
-            correctAnsText = `${dist} km`;
-            optionsList = [`${dist} km`, `${dist + 5} km`, `${dist - 3} km`, `${Math.round(dist * 1.5)} km`];
-          } else {
-            // Math type 3
-            const terms = x + 10;
-            const ans = Math.round((terms * (terms + 1)) / 2);
-            content = `Find the sum of the first ${terms} terms of the series: 1, 2, 3, ..., ${terms}.`;
-            solution = `Shortcut / Easiest Way:\nApply the sum of first N natural numbers formula: N(N + 1) / 2.\nHere N = ${terms}.\nSum = [${terms} &times; ${terms + 1}] / 2 = ${ans}.`;
-            correctAnsText = String(ans);
-            optionsList = [String(ans), String(ans + terms), String(ans - terms), String(ans * 2)];
-          }
+          const fixture = quantFixture(subtopicsList.indexOf(sub), qIdx);
+          content = fixture.content;
+          solution = fixture.solution;
+          correctAnsText = fixture.answer;
+          optionsList = fixture.options;
         } else {
           // Verbal Ability fallback
           content = `Choose the option that represents the best summary of the paragraph about ${sub.name} (Q-${qIdx}).`;
@@ -697,8 +673,7 @@ async function main() {
       }
 
       if (qIdx <= 30) {
-        const year = 2017 + ((qIdx - 1) % 8);
-        content = `[CAT ${year}] ${content}`;
+        content = `[Original practice] ${content}`;
         if (sub.category === "QUANT") {
           quantPyqIds.push(qId);
         } else if (sub.category === "VARC") {
@@ -720,6 +695,11 @@ async function main() {
         solution
       });
 
+      // Quant TITA questions have independently calculable numeric keys.
+      // Legacy verbal/reasoning templates need author review; do not invent keys.
+      if (type === "TITA" && sub.category === "QUANT") {
+        optionsToInsert.push({ id: `opt-${qId}-0`, content: correctAnsText, isCorrect: true, questionId: qId });
+      }
       // Add to Options
       if (type === "MCQ") {
         optionsList.forEach((optText, oIdx) => {
@@ -876,7 +856,7 @@ async function main() {
       const testId = `t-pyq-${cat.key.toLowerCase()}-${testIdx}`;
       testsToInsert.push({
         id: testId,
-        name: `CAT PYQ ${cat.label} Sectional Test ${testIdx}`,
+        name: `CAT-style ${cat.label} Practice Test ${testIdx}`,
         type: "SECTION",
         category: cat.key,
         duration: 20

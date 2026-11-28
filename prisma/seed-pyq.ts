@@ -143,7 +143,7 @@ export async function seedPyqPapers(prisma: PrismaClient) {
         id: paperId,
         year,
         slot,
-        title: `CAT ${year} Slot ${slot}`,
+        title: `CAT-style Practice ${year} Slot ${slot} (Synthetic)`,
         status: "PUBLISHED",
       });
 
@@ -152,7 +152,7 @@ export async function seedPyqPapers(prisma: PrismaClient) {
         where: { id: passageId },
         create: {
           id: passageId,
-          title: `RC Passage Set — CAT ${year} Slot ${slot}`,
+          title: `Original RC Practice — ${year} Slot ${slot}`,
           content: `Original practice passage for CAT ${year} Slot ${slot}. The passage discusses innovation, trade-offs in policy design, and long-term economic resilience. Analysts argue that short-term metrics often obscure structural shifts. Candidates should track the author's qualifiers: "however", "nevertheless", and limiting phrases that bound conclusions. This is placeholder content for import-ready architecture — replace with legally obtained PYQ passages via admin import.`,
         },
         update: {},
@@ -163,7 +163,7 @@ export async function seedPyqPapers(prisma: PrismaClient) {
         where: { id: lrdiSetId },
         create: {
           id: lrdiSetId,
-          title: `DILR Set — CAT ${year} Slot ${slot}`,
+          title: `Original DILR Practice — ${year} Slot ${slot}`,
           description: `Eight participants P–W are assigned to projects Alpha, Beta, Gamma. Each project has 2–3 members. P is not with Q. If R is on Alpha, S is on Beta. T and U are together. V is on Gamma only if W is on Alpha. Determine assignments using the table provided.`,
         },
         update: {},
