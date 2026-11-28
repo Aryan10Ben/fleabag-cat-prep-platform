@@ -40,6 +40,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const submittingRef = useRef(false);
+  const submissionKeyRef = useRef<string | null>(null);
 
   // FULL Mock State
   const [isFullMock, setIsFullMock] = useState(false);
@@ -126,6 +127,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current || questions.length === 0) return;
     submittingRef.current = true;
+    submissionKeyRef.current ??= crypto.randomUUID();
     setSubmitting(true);
     if (timerRef.current) clearInterval(timerRef.current);
 
@@ -147,7 +149,7 @@ export default function TestSimulator({ testId }: TestSimulatorProps) {
     try {
       const res = await fetch(`/api/tests/${testId}/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": submissionKeyRef.current },
         body: JSON.stringify({ answers: submissionAnswers, timeSpent }),
       });
 
