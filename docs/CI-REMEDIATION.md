@@ -1,0 +1,17 @@
+# CATPrep CI/CD remediation master prompt and workflow
+
+Act as the repository's senior release and test engineer. Preserve main, live deployment, database records, existing application design and test assertions. Audit every reachable main commit and all pull requests using GitHub commit check runs, statuses and Actions history. Classify success, failure, skipped/pending, and absent checks separately. Find the latest required check failures; inspect the actual logs and correct the root cause in focused review commits. Never rewrite history, manually post success statuses, bypass assertions, mark skipped tests successful, or rerun old production deploy workflows. Record the current verified head and actual outcomes. Only merge after all latest checks pass and explicit approval.
+
+## Initial evidence
+Main: `631a0fbce96f9a2ee57f4cce46099b78f36f0ba6`. The 110 main-history commits and 113 recorded Actions runs were enumerated: 76 successful runs, 37 failures. Among the 110 commits, 55 had no associated Actions runs in the returned repository history, 22 had only successful runs, 23 had both successes and failures and 10 had only failures. These are historical Actions classifications, not all GitHub status contexts. All 21 PR heads had successful latest recorded CI workflows. PR #21 was merged; native Vercel Git deployment succeeded. Main CI run 46185945130 succeeded. Legacy deployment workflow 46185945091 failed at Vercel pull because its token is invalid. The Git integration already deployed the exact merge SHA, so a duplicate production deploy is unnecessary and unsafe.
+
+## Implemented correction
+- Native Vercel Git integration remains the sole deployment path. The existing deploy job now waits for the actual Vercel status for the exact commit and project. Missing/pending status is not success; failure/error/timeout fails the job. No Vercel credentials are read or changed.
+- CI runs for every branch push and pull request, with explicit TypeScript verification after the build, pinned Ubuntu 24.04, Node 22 and existing lint, unit, build, isolated database, browser/integration and security checks retained.
+- A read-only history audit workflow enumerates every main commit and PR head and records actual check runs/statuses and workflow links as an artifact. It reports old failures truthfully, without running potentially unsafe historical workflows. Manual workflow dispatch is available after merge.
+- Branch-protection settings could not be read with the GitHub integration (403); verify required checks and native Vercel deployment settings in repository settings before claiming enforcement. Vercel status success is deployment evidence, not a live authenticated smoke test or a guarantee of production domain promotion. The preview/production environment isolation review remains outstanding.
+
+## Acceptance
+Latest review head: successful application CI, explicit type check, all existing tests, high/critical vulnerability gate, history audit and real Vercel preview status. After approved merge, confirm main CI and actual production status. Existing historical failures remain visible. Report any unresolved failures with log links. No database migration, production configuration change or deployment command from this branch.
+
+Rollback: revert this focused PR; do not restore the invalid-token duplicate deployment job without repairing its credentials and reviewing the deployment strategy. Never rerun a historical deployment against production merely to obtain a green mark.
