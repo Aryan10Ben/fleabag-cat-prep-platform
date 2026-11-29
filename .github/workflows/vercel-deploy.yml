@@ -1,32 +1,46 @@
-name: Deploy to Vercel
-
+name: Verify Vercel deployment
+# The Vercel Git integration deploys this repository. This job verifies its
+# real commit-specific status instead of launching a second production deploy.
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-
-env:
-  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-
+permissions:
+  contents: read
+  statuses: read
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    name: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PROJECT_STATUS_PREFIX: https://vercel.com/aryan-ben-project/fleabag-cat-prep-platform/
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - run: npm ci
-
-      - name: Pull Vercel environment
-        run: npx vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Build
-        run: npx vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Deploy
-        run: npx vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+      - name: Verify native Vercel deployment for this exact commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          for attempt in $(seq 1 90); do
+            data="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/status")"
+            deployment="$(jq -c --arg prefix "$PROJECT_STATUS_PREFIX" '[.statuses[] | select(.context == "Vercel" and ((.target_url // "") | startswith($prefix)))] | first // empty' <<< "$data")"
+            if [[ -n "$deployment" ]]; then
+              state="$(jq -r .state <<< "$deployment")"
+              case "$state" in
+                success)
+                  url="$(jq -r .target_url <<< "$deployment")"
+                  printf 'Vercel deployment succeeded for %s\n%s\n' "$COMMIT_SHA" "$url"
+                  printf '## Verified Vercel deployment\n\nCommit: %s\n\n%s\n' "$COMMIT_SHA" "$url" >> "$GITHUB_STEP_SUMMARY"
+                  exit 0 ;;
+                failure|error) echo "Vercel reported $state for $COMMIT_SHA"; exit 1 ;;
+              esac
+            fi
+            echo "Waiting for exact commit deployment: $attempt/90"
+            sleep 10
+          done
+          echo "::error::No successful matching Vercel deployment was reported before the deadline."
+          exit 1

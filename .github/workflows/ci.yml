@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import, fix/catprep-v2-refresh-recovery, fix/catprep-v2-varc-lrdi-fixtures, fix/catprep-v2-release-safety, fix/catprep-v2-mock-and-history, release/catprep-v2-review]
+    branches: ["**"]
   pull_request:
-    branches: [main, refactor/integrated-quality-review, fix/catprep-v2-exam-reliability, fix/catprep-v2-session-recovery, fix/catprep-v2-api-safeguards, fix/catprep-v2-dependency-security, fix/catprep-v2-question-safety, feat/catprep-v2-distributed-rate-limit, docs/catprep-v2-engineering-guide, fix/catprep-v2-seed-question-quality, perf/catprep-v2-dashboard, test/catprep-v2-performance-regression, fix/catprep-v2-admin-import, fix/catprep-v2-refresh-recovery, fix/catprep-v2-varc-lrdi-fixtures, fix/catprep-v2-release-safety]
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   lint-and-build:
@@ -37,7 +41,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - run: npm ci
@@ -46,6 +50,8 @@ jobs:
       - run: npm run lint
       - run: npm run test:unit
       - run: npm run build
+      - name: Explicit TypeScript check after generated Next.js types
+        run: npx tsc --noEmit
       - name: Seed disposable CI database
         env:
           SEED_DEMO_USERS: "true"
